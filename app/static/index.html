@@ -100,6 +100,29 @@
   .seg{display:flex;gap:6px;}
   .seg span{padding:4px 10px;border-radius:8px;font-size:13px;color:var(--sub);cursor:pointer;}
   .seg span.on{background:var(--primary-soft);color:var(--primary);font-weight:600;}
+
+  /* ===== 题目编辑页 ===== */
+  .edit-entry-btn{margin:6px 0 0;background:var(--primary-soft);color:var(--primary);border:none;border-radius:8px;padding:6px 12px;font-size:13px;cursor:pointer;}
+  .edit-field{padding:16px;}
+  .edit-field > label{font-size:14px;color:var(--sub);display:block;margin-bottom:8px;}
+  .edit-field textarea,.edit-field input[type="text"]{width:100%;border:1.5px solid var(--line);border-radius:12px;padding:12px;font-size:15px;font-family:inherit;background:#fff;}
+  .edit-field textarea{min-height:80px;resize:vertical;line-height:1.6;}
+  .type-seg{display:flex;gap:8px;flex-wrap:wrap;}
+  .type-seg .t{padding:8px 14px;border-radius:10px;background:#eef1f6;font-size:14px;cursor:pointer;}
+  .type-seg .t.on{background:var(--primary);color:#fff;}
+  .opt-edit{display:flex;gap:10px;align-items:center;margin-bottom:10px;}
+  .opt-edit .lab{width:28px;height:28px;border-radius:50%;border:1.5px solid var(--line);display:flex;align-items:center;justify-content:center;flex-shrink:0;font-size:14px;}
+  .opt-edit input{flex:1;}
+  .opt-edit .del{color:var(--red);background:none;border:none;font-size:20px;cursor:pointer;flex-shrink:0;}
+  .add-opt{background:none;border:none;color:var(--primary);font-size:14px;cursor:pointer;padding:6px 0;}
+  .ans-row{display:flex;gap:10px;align-items:center;padding:12px 0;border-bottom:1px solid var(--line);}
+  .ans-row .mark{width:24px;height:24px;border-radius:50%;border:1.5px solid var(--line);display:flex;align-items:center;justify-content:center;font-size:13px;flex-shrink:0;}
+  .ans-row.picked .mark{background:var(--primary);border-color:var(--primary);color:#fff;}
+  .ans-row .txt{flex:1;font-size:15px;}
+  .judge-pick{display:flex;gap:12px;}
+  .judge-pick button{flex:1;padding:14px;border-radius:12px;border:1.5px solid var(--line);background:#fff;font-size:16px;cursor:pointer;}
+  .judge-pick button.on{border-color:var(--green);background:var(--green-soft);color:var(--green);font-weight:600;}
+  .edit-actions{padding:16px;display:flex;flex-direction:column;gap:10px;}
 </style>
 </head>
 <body>
@@ -164,7 +187,10 @@
       </div>
     </div>
 
-    <div class="question" id="q-content"></div>
+    <div class="question">
+      <div id="q-content"></div>
+      <button class="edit-entry-btn" onclick="openEdit()" title="编辑本题">✏️ 编辑</button>
+    </div>
     <div class="opts" id="q-opts"></div>
     <div class="opts" id="judge-box" style="display:none;">
       <div class="opt" data-label="对" onclick="chooseJudge('对')"><div class="lab">✓</div><div>对（正确）</div></div>
@@ -219,6 +245,48 @@
         <h4 style="margin-bottom:14px;">试题范围（共 <span id="sheet-total">0</span> 题）</h4>
         <div class="sheet-grid" id="sheet-grid"></div>
       </div>
+    </div>
+  </div>
+
+  <!-- ===== 题目编辑 ===== -->
+  <div class="view" id="view-edit">
+    <div class="topbar" style="background:#fff;color:var(--text);">
+      <div class="row">
+        <div class="back" onclick="goQuiz()">‹</div>
+        <div style="font-size:17px;font-weight:600;">编辑题目</div>
+        <div style="flex:1;"></div>
+        <div class="back" onclick="deleteCurrent()" title="删除本题">🗑</div>
+      </div>
+    </div>
+
+    <div class="edit-field">
+      <label>题型</label>
+      <div class="type-seg" id="edit-type-seg"></div>
+    </div>
+
+    <div class="edit-field">
+      <label>题干</label>
+      <textarea id="edit-content" placeholder="请输入题干"></textarea>
+    </div>
+
+    <div class="edit-field" id="edit-options-field">
+      <label>选项</label>
+      <div id="edit-options"></div>
+      <button class="add-opt" onclick="addOption()">＋ 添加选项</button>
+    </div>
+
+    <div class="edit-field" id="edit-answer-field">
+      <label>正确答案</label>
+      <div id="edit-answer"></div>
+    </div>
+
+    <div class="edit-field">
+      <label>解析 / 参考答案</label>
+      <textarea id="edit-analysis" placeholder="可填写试题解析或参考答案"></textarea>
+    </div>
+
+    <div class="edit-actions">
+      <button class="btn primary" onclick="saveEdit()">保存</button>
     </div>
   </div>
 
@@ -473,6 +541,155 @@ function showEssayAnswer() {
   document.getElementById("q-analysis-box").style.display = "block";
   document.getElementById("q-analysis").textContent = q.answer;
 }
+
+/* ================= 题目编辑 ================= */
+const editState = { id: null, type: "single", content: "", answer: "", analysis: "", options: [] };
+const TYPE_OPTIONS = [["single", "单选"], ["multi", "多选"], ["judge", "判断"], ["essay", "简答"]];
+
+function openEdit() {
+  const q = state.questions[state.idx];
+  editState.id = q.id;
+  editState.type = q.type;
+  editState.content = q.content;
+  editState.answer = q.answer || "";
+  editState.analysis = q.analysis || "";
+  editState.options = q.options.map(o => ({ label: o.label, text: o.text }));
+  renderEditForm();
+  go("view-edit");
+}
+
+function renderEditForm() {
+  // 题型切换按钮
+  document.getElementById("edit-type-seg").innerHTML = TYPE_OPTIONS.map(([v, label]) =>
+    `<div class="t ${editState.type === v ? "on" : ""}" onclick="switchType('${v}')">${label}</div>`).join("");
+  document.getElementById("edit-content").value = editState.content;
+  document.getElementById("edit-analysis").value = editState.analysis;
+
+  // 选项编辑行
+  const optBox = document.getElementById("edit-options");
+  if (editState.type === "judge" || editState.type === "essay") {
+    optBox.innerHTML = "";
+  } else {
+    optBox.innerHTML = editState.options.map((o, i) => `
+      <div class="opt-edit">
+        <div class="lab">${o.label}</div>
+        <input type="text" value="${escapeAttr(o.text)}" oninput="editOptText(${i}, this.value)">
+        <button class="del" onclick="removeOption(${i})">✕</button>
+      </div>`).join("");
+  }
+  document.getElementById("edit-options-field").style.display =
+    (editState.type === "single" || editState.type === "multi") ? "block" : "none";
+
+  renderAnswerEditor();
+}
+
+function renderAnswerEditor() {
+  const box = document.getElementById("edit-answer");
+  const ans = editState.answer;
+  if (editState.type === "essay") {
+    box.innerHTML = `<textarea id="edit-essay-answer" placeholder="请输入参考答案">${escapeHtml(ans)}</textarea>`;
+    return;
+  }
+  if (editState.type === "judge") {
+    box.innerHTML = `
+      <div class="judge-pick">
+        <button class="${ans === "对" ? "on" : ""}" onclick="pickJudge('对')">对（正确）</button>
+        <button class="${ans === "错" ? "on" : ""}" onclick="pickJudge('错')">错（错误）</button>
+      </div>`;
+    return;
+  }
+  // 单选 / 多选：点选项标号作为正确答案
+  box.innerHTML = editState.options.map(o => {
+    const picked = ans.includes(o.label);
+    return `<div class="ans-row ${picked ? "picked" : ""}" onclick="pickAnswerOpt('${o.label}')">
+      <div class="mark">${o.label}</div><div class="txt">${escapeHtml(o.text)}</div></div>`;
+  }).join("");
+}
+
+function switchType(t) {
+  editState.type = t;
+  renderEditForm();
+}
+
+function addOption() {
+  const labels = "ABCDEFGH";
+  editState.options.push({ label: labels[editState.options.length] || "X", text: "" });
+  renderEditForm();
+}
+
+function removeOption(i) {
+  editState.options.splice(i, 1);
+  relabelOptions();
+  renderEditForm();
+}
+
+function editOptText(i, text) {
+  editState.options[i].text = text;
+}
+
+function relabelOptions() {
+  const labels = "ABCDEFGH";
+  editState.options.forEach((o, i) => { o.label = labels[i] || "X"; });
+}
+
+function pickAnswerOpt(label) {
+  if (editState.type === "single") {
+    editState.answer = label;
+  } else {
+    const set = editState.answer.split(",").filter(Boolean);
+    const i = set.indexOf(label);
+    if (i >= 0) set.splice(i, 1); else set.push(label);
+    editState.answer = set.sort().join(",");
+  }
+  renderAnswerEditor();
+}
+
+function pickJudge(val) {
+  editState.answer = val;
+  renderAnswerEditor();
+}
+
+async function saveEdit() {
+  editState.content = document.getElementById("edit-content").value;
+  editState.analysis = document.getElementById("edit-analysis").value;
+  if (editState.type === "essay") {
+    const ta = document.getElementById("edit-essay-answer");
+    if (ta) editState.answer = ta.value;
+  }
+  relabelOptions();
+  const body = {
+    type: editState.type,
+    content: editState.content,
+    answer: editState.answer,
+    analysis: editState.analysis,
+    options: editState.options,
+  };
+  await api(`/api/questions/${editState.id}`, {
+    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  });
+  // 刷新当前题数据并返回答题页
+  const q = state.questions[state.idx];
+  const fresh = await api(`/api/questions/${q.id}`);
+  Object.assign(q, fresh);
+  renderQuestion();
+  goQuiz();
+}
+
+async function deleteCurrent() {
+  if (!confirm("确定删除这道题吗？删除后不可恢复。")) return;
+  await api(`/api/questions/${editState.id}`, { method: "DELETE" });
+  state.questions.splice(state.idx, 1);
+  if (state.questions.length === 0) { goSheet(); return; }
+  if (state.idx >= state.questions.length) state.idx = state.questions.length - 1;
+  renderQuestion();
+  goQuiz();
+}
+
+function escapeHtml(s) {
+  return String(s ?? "").replace(/[&<>"']/g, c =>
+    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+function escapeAttr(s) { return escapeHtml(s); }
 
 /* ================= 收藏 ================= */
 async function toggleFav() {
