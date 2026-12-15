@@ -1,0 +1,98 @@
+# -*- coding: utf-8 -*-
+"""
+答题判分与做题记录服务。
+- 客观题（单选/多选/判断）自动判分；主观题（简答论述）不自动判分。
+- 每答一题，累计作答次数、答对次数，并更新错题/收藏状态。
+"""
+from . import database
+
+
+def grade(qtype: str, user_answer: str, correct_answer: str):
+    """
+    判分。
+    :return: True 答对 / False 答错 / None 主观题不判分
+    """
+    if qtype == "essay":
+        return None  # 简答论述需自行对照参考答案，不自动判分
+
+    user = (user_answer or "").strip()
+    correct = (correct_answer or "").strip()
+
+    if qtype == "multi":
+        # 多选按选项集合比较，兼容字母串或逗号分隔
+        user_set = set(ch for ch in user if ch.isalpha())
+        correct_set = set(ch for ch in correct if ch.isalpha())
+        return user_set == correct_set
+
+    # 单选、判断：字符串归一后比较
+    return user.replace(" ", "") == correct.replace(" ", "")
+
+
+def record_answer(question_id: int, user_answer: str) -> dict:
+    """
+    提交一次作答，写入/更新记录。
+    :return: 判分结果与最新统计
+    """
+    conn = database.get_conn()
+    q = conn.execute("SELECT type, answer FROM questions WHERE id=?", (question_id,)).fetchone()
+    if not q:
+        conn.close()
+        raise ValueError("题目不存在")
+
+    correct = grade(q["type"], user_answer, q["answer"])
+
+    # 读取或新建该题记录
+    row = conn.execute("SELECT * FROM records WHERE question_id=?", (question_id,)).fetchone()
+    times = (row["times"] if row else 0) + 1
+    correct_times = (row["correct_times"] if row else 0)
+    last_result = "correct" if correct else "wrong" if correct is not None else "none"
+
+    if correct is True:
+        correct_times += 1
+
+    # 答错自动进错题本；答对若已在错题本，暂保留（连续做对移出由设置控制）
+    is_wrong = 1 if correct is False else (row["is_wrong"] if row else 0)
+    is_favorite = row["is_favorite"] if row else 0
+
+    conn.execute(
+        """
+        INSERT INTO records (question_id, times, correct_times, last_result, is_wrong, is_favorite, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, datetime('now','localtime'))
+        ON CONFLICT(question_id) DO UPDATE SET
+            times=excluded.times,
+            correct_times=excluded.correct_times,
+            last_result=excluded.last_result,
+            is_wrong=excluded.is_wrong,
+            is_favorite=excluded.is_favorite,
+            updated_at=excluded.updated_at
+        """,
+        (question_id, times, correct_times, last_result, is_wrong, is_favorite),
+    )
+    conn.commit()
+    conn.close()
+
+    accuracy = round(correct_times / times * 100, 1) if times else 0
+    return {
+        "correct": correct,
+        "times": times,
+        "correct_times": correct_times,
+        "accuracy": accuracy,
+    }
+
+
+def toggle_favorite(question_id: int) -> dict:
+    """切换收藏状态，返回最新是否收藏。"""
+    conn = database.get_conn()
+    row = conn.execute("SELECT is_favorite FROM records WHERE question_id=?", (question_id,)).fetchone()
+    fav = 0 if (row and row["is_favorite"]) else 1
+    conn.execute(
+        """
+        INSERT INTO records (question_id, is_favorite, updated_at)
+        VALUES (?, ?, datetime('now','localtime'))
+        ON CONFLICT(question_id) DO UPDATE SET is_favorite=excluded.is_favorite
+        """,
+        (question_id, fav),
+    )
+    conn.commit()
+    conn.close()
+    return {"is_favorite": fav}
