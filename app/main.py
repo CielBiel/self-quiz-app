@@ -225,6 +225,12 @@ def answer_sheet(deck_id: int):
     return [{"id": r["id"], "last_result": r["last_result"]} for r in rows]
 
 
+@app.post("/api/decks/{deck_id}/reset", dependencies=[Depends(auth.require_auth)])
+def reset_deck(deck_id: int):
+    """重置本套题作答记录（清对错/次数/错题标记，保留收藏），供“重新练习”使用。"""
+    return answer_service.reset_deck_records(deck_id)
+
+
 # ---------- 设置 ----------
 @app.get("/api/settings", dependencies=[Depends(auth.require_auth)])
 def get_settings():

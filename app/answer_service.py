@@ -80,6 +80,30 @@ def record_answer(question_id: int, user_answer: str) -> dict:
     }
 
 
+def reset_deck_records(deck_id: int) -> dict:
+    """
+    重置某题库的全部作答记录：清空作答次数、答对次数、最近结果与错题标记，
+    但保留收藏状态（is_favorite 不动）。用于“重新练习”时答题卡回到全白基底。
+    :return: 被重置的记录条数
+    """
+    conn = database.get_conn()
+    cur = conn.execute(
+        """
+        UPDATE records
+        SET times = 0,
+            correct_times = 0,
+            last_result = NULL,
+            is_wrong = 0
+        WHERE question_id IN (SELECT id FROM questions WHERE deck_id = ?)
+        """,
+        (deck_id,),
+    )
+    conn.commit()
+    count = cur.rowcount
+    conn.close()
+    return {"reset": count}
+
+
 def toggle_favorite(question_id: int) -> dict:
     """切换收藏状态，返回最新是否收藏。"""
     conn = database.get_conn()
