@@ -13,7 +13,7 @@
   }
   *{box-sizing:border-box;margin:0;padding:0;font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;}
   body{background:#dfe5ee;color:var(--text);}
-  .phone{max-width:420px;margin:0 auto;min-height:100vh;background:var(--bg);position:relative;}
+  .phone{max-width:640px;margin:0 auto;min-height:100vh;background:var(--bg);position:relative;}
   .view{display:none;padding-bottom:90px;}
   .view.active{display:block;}
 
@@ -65,6 +65,8 @@
   .opt.right{border-color:var(--green);background:var(--green-soft);}
   .opt.right .lab{background:var(--green);border-color:var(--green);color:#fff;}
   .opt.wrong{border-color:var(--red);background:var(--red-soft);}
+  .opt.sel{border-color:var(--primary);background:var(--primary-soft);}
+  .opt.sel .lab{background:var(--primary);border-color:var(--primary);color:#fff;}
   .answer-line{padding:16px;font-size:15px;}
   .answer-line b.ok{color:var(--green);}
   .stat{padding:0 16px;font-size:13px;color:var(--sub);display:flex;gap:18px;}
@@ -181,6 +183,11 @@
       </div>
     </div>
 
+    <!-- 多选题：选好后点击提交判分 -->
+    <div class="section" id="submit-box" style="display:none;">
+      <button class="btn primary" onclick="submitMulti()">提交答案</button>
+    </div>
+
     <!-- 答错 / 主观题：手动点击进入下一题 -->
     <div class="section" id="next-box" style="display:none;">
       <button class="btn primary" onclick="nextQuestion()">下一题</button>
@@ -249,6 +256,7 @@ const state = {
   answered: false,
   correctCount: 0,
   wrongCount: 0,
+  picked: [],      // 多选题当前勾选的选项标号
 };
 
 const TYPE_LABEL = { single: "单选", multi: "多选", judge: "判断", essay: "简答" };
@@ -335,6 +343,7 @@ async function startPractice(mode) {
 function renderQuestion() {
   const q = state.questions[state.idx];
   state.answered = false;
+  state.picked = [];
 
   document.getElementById("q-content").innerHTML =
     `<span class="q-type">${TYPE_LABEL[q.type]}</span>${q.content}`;
@@ -343,11 +352,12 @@ function renderQuestion() {
   const judgeBox = document.getElementById("judge-box");
   const essayBox = document.getElementById("essay-box");
 
-  // 单选/多选：渲染选项
+  // 单选/多选：渲染选项；多选先勾选，点提交按钮再判分
   optsBox.style.display = q.options.length ? "flex" : "none";
   if (q.options.length) {
+    const clickFn = q.type === "multi" ? "toggleMulti" : "chooseOption";
     optsBox.innerHTML = q.options.map(o => `
-      <div class="opt" data-label="${o.label}" onclick="chooseOption('${o.label}')">
+      <div class="opt" data-label="${o.label}" onclick="${clickFn}('${o.label}')">
         <div class="lab">${o.label}</div><div>${o.text}</div>
       </div>`).join("");
   }
@@ -360,6 +370,7 @@ function renderQuestion() {
   document.getElementById("q-answer").style.display = "none";
   document.getElementById("q-stat").style.display = "none";
   document.getElementById("q-analysis-box").style.display = "none";
+  document.getElementById("submit-box").style.display = q.type === "multi" ? "block" : "none";
   document.getElementById("next-box").style.display = "none";
   document.getElementById("ab-fav").querySelector(".ai").textContent = q.record.is_favorite ? "★" : "☆";
   document.getElementById("ab-correct").textContent = state.correctCount;
@@ -369,6 +380,21 @@ function renderQuestion() {
 /* ================= 提交作答 ================= */
 function chooseOption(label) { submitAnswer(label); }
 function chooseJudge(label) { submitAnswer(label); }
+
+/* 多选题：点击勾选 / 取消勾选某个选项 */
+function toggleMulti(label) {
+  const i = state.picked.indexOf(label);
+  if (i >= 0) state.picked.splice(i, 1);
+  else state.picked.push(label);
+  const el = document.querySelector(`#q-opts .opt[data-label="${label}"]`);
+  if (el) el.classList.toggle("sel");
+}
+
+/* 多选题：选好后提交判分；一道都没选则提示 */
+function submitMulti() {
+  if (state.picked.length === 0) { alert("请先选择选项"); return; }
+  submitAnswer(state.picked.slice().sort().join(""));
+}
 
 async function submitAnswer(label) {
   if (state.answered) return;
@@ -380,13 +406,15 @@ async function submitAnswer(label) {
     body: JSON.stringify({ answer: label })
   });
 
-  // 渲染判分：标出正确项与误选项（覆盖选项区与判断区）
+  // 渲染判分：正确项标绿，误选项标红（兼容单选/多选/判断）
+  const correctSet = (q.answer || "").match(/[A-H对错]/g) || [];
+  const userSet = (label || "").match(/[A-H对错]/g) || [];
   document.querySelectorAll("#q-opts .opt, #judge-box .opt").forEach(el => {
-    if (el.dataset.label === q.answer) el.classList.add("right");
+    const lab = el.dataset.label;
+    if (correctSet.includes(lab)) el.classList.add("right");
+    if (userSet.includes(lab) && !correctSet.includes(lab)) el.classList.add("wrong");
   });
   if (result.correct === false) {
-    const wrongEl = document.querySelector(`#q-opts .opt[data-label="${label}"], #judge-box .opt[data-label="${label}"]`);
-    if (wrongEl) wrongEl.classList.add("wrong");
     state.wrongCount++;
   } else if (result.correct === true) {
     state.correctCount++;
@@ -407,6 +435,9 @@ async function submitAnswer(label) {
 
   document.getElementById("ab-correct").textContent = state.correctCount;
   document.getElementById("ab-wrong").textContent = state.wrongCount;
+
+  // 判分后隐藏多选提交按钮，避免重复提交
+  document.getElementById("submit-box").style.display = "none";
 
   // 答对：停留约 1 秒后自动跳下一题；答错：出现“下一题”按钮手动翻页
   if (result.correct === true) {
