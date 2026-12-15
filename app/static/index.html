@@ -83,8 +83,9 @@
 
   /* ===== 答题卡 ===== */
   .sheet-grid{display:grid;grid-template-columns:repeat(5,1fr);gap:14px;padding:8px 4px;}
-  .cell{aspect-ratio:1;border-radius:50%;background:var(--green-soft);color:var(--green);display:flex;align-items:center;justify-content:center;font-weight:600;cursor:pointer;}
-  .cell.err{background:var(--red-soft);color:var(--red);}
+  .cell{aspect-ratio:1;border-radius:50%;background:#fff;color:var(--sub);border:1.5px solid var(--line);display:flex;align-items:center;justify-content:center;font-weight:600;cursor:pointer;}
+  .cell.ok{background:var(--green);border-color:var(--green);color:#fff;}
+  .cell.err{background:var(--red);border-color:var(--red);color:#fff;}
   .cell.cur{outline:2px solid var(--primary);}
   .dual{display:flex;gap:12px;padding:16px;}
   .dual .btn{flex:1;}
@@ -704,9 +705,11 @@ async function goSheet() {
   const sheet = await api(`/api/decks/${state.deckId}/sheet`);
   document.getElementById("sheet-total").textContent = sheet.length;
   const grid = document.getElementById("sheet-grid");
-  grid.innerHTML = sheet.map((s, i) => `
-    <div class="cell ${s.last_result === "wrong" ? "err" : ""} ${i === state.idx ? "cur" : ""}"
-         onclick="jumpTo(${i})">${i + 1}</div>`).join("");
+  grid.innerHTML = sheet.map((s, i) => {
+    const cls = s.last_result === "wrong" ? "err" : s.last_result === "correct" ? "ok" : "";
+    return `<div class="cell ${cls} ${i === state.idx ? "cur" : ""}"
+         onclick="jumpTo(${i})">${i + 1}</div>`;
+  }).join("");
 }
 
 function jumpTo(i) {
@@ -715,8 +718,17 @@ function jumpTo(i) {
   go("view-quiz");
 }
 
-function restartPractice() {
+async function restartPractice() {
+  // 仅顺序/随机练习重置后端作答记录；错题、收藏练习保留原有筛选与标记
+  if (state.mode === "order" || state.mode === "random") {
+    await api(`/api/decks/${state.deckId}/reset`, { method: "POST" });
+  }
   state.correctCount = 0; state.wrongCount = 0; state.idx = 0;
+  // 同步清掉本地题目缓存里的作答状态，避免本轮界面残留旧颜色
+  state.questions.forEach(q => {
+    q.record.times = 0; q.record.correct_times = 0;
+    q.record.last_result = null; q.record.is_wrong = 0;
+  });
   renderQuestion(); go("view-quiz");
 }
 
