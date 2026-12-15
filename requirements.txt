@@ -1,0 +1,9 @@
+# 后端核心依赖
+fastapi
+uvicorn
+pydantic
+python-multipart
+
+# 题库导入解析
+python-docx
+openpyxl
