@@ -35,14 +35,15 @@ def import_docx(file_path: str, deck_name: str | None = None) -> dict:
     order_no = 0
 
     for it in items:
-        # 去重：同题库下题干完全一致则跳过
-        dup = conn.execute(
-            "SELECT 1 FROM questions WHERE deck_id = ? AND content = ?",
-            (deck_id, it["content"]),
-        ).fetchone()
-        if dup:
-            skipped += 1
-            continue
+        # 去重：同题库下题干完全一致则跳过；空题干（拆出的待补全题）不参与去重
+        if it["content"]:
+            dup = conn.execute(
+                "SELECT 1 FROM questions WHERE deck_id = ? AND content = ?",
+                (deck_id, it["content"]),
+            ).fetchone()
+            if dup:
+                skipped += 1
+                continue
 
         order_no += 1
         cur_q = conn.execute(

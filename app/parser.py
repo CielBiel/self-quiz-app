@@ -54,6 +54,15 @@ def _is_noise_line(line: str) -> bool:
     return False
 
 
+def _clean_content(text: str) -> str:
+    """清洗题干尾部噪声：句末标点后的孤立章节序号（如“……。三”）、“答题卡”字样。"""
+    t = text.strip()
+    t = re.sub(r"答题卡\s*$", "", t).strip()
+    # 序号前必须是句末标点，避免误删“统一”等正常结尾里的单字
+    t = re.sub(r"[。！？!?]\s*[一二三四五六七八九十]{1,2}\s*$", "", t).strip()
+    return t
+
+
 def parse_paragraphs(ps: List[str]) -> Tuple[List[Dict], List[str]]:
     """
     解析段落文本，返回 (题目列表, 警告列表)。
@@ -66,6 +75,7 @@ def parse_paragraphs(ps: List[str]) -> Tuple[List[Dict], List[str]]:
     i = 0
     n = len(ps)
     current: Dict | None = None
+    pending_split = False  # 刚因重复标号拆出新题，下一答案应回填前一题
 
     def close_current():
         nonlocal current
@@ -96,7 +106,7 @@ def parse_paragraphs(ps: List[str]) -> Tuple[List[Dict], List[str]]:
             close_current()
             current = {
                 "type": qtype,
-                "content": m_q.group(1).strip(),
+                "content": _clean_content(m_q.group(1)),
                 "options": [],
                 "answer": "",
                 "analysis": "",
@@ -107,20 +117,39 @@ def parse_paragraphs(ps: List[str]) -> Tuple[List[Dict], List[str]]:
         # 4) 选项行（仅客观题收集）
         m_opt = RE_OPTION.match(line)
         if m_opt and current is not None and current["type"] in ("single", "multi"):
-            current["options"].append({"label": m_opt.group(1), "text": m_opt.group(2).strip()})
+            label = m_opt.group(1)
+            labels = [o["label"] for o in current["options"]]
+            if label in labels:
+                # 第二轮重复标号：源文档把两题挤进同一题块，拆成新题；
+                # 拆出的第二题题干/答案在源文档中缺失，留空待手动补全。
+                close_current()
+                pending_split = True
+                current = {
+                    "type": qtype,
+                    "content": "",
+                    "options": [{"label": label, "text": m_opt.group(2).strip()}],
+                    "answer": "",
+                    "analysis": "",
+                    "_in_answer": False,
+                }
+            else:
+                current["options"].append({"label": label, "text": m_opt.group(2).strip()})
             continue
 
         # 5) 客观题答案行
         m_ans = RE_ANSWER.match(line)
         if m_ans and current is not None and current["type"] in ("single", "multi", "judge"):
             raw = m_ans.group(1)
-            if current["type"] == "judge":
-                current["answer"] = _normalize_judge(raw)
-            elif current["type"] == "multi":
+            # 串行块的答案实际属于拆分前的第一题，回填到前一题
+            target = items[-1] if pending_split else current
+            pending_split = False
+            if target["type"] == "judge":
+                target["answer"] = _normalize_judge(raw)
+            elif target["type"] == "multi":
                 # 多选答案如 ACD → 拆成字母列表，入库时用逗号分隔
-                current["answer"] = ",".join(sorted(set(raw)))
+                target["answer"] = ",".join(sorted(set(raw)))
             else:
-                current["answer"] = raw
+                target["answer"] = raw
             continue
 
         # 6) 主观题答案正文：累加进 answer

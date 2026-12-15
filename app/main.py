@@ -17,6 +17,9 @@ from . import database, auth, answer_service, importer
 
 app = FastAPI(title="自用刷题工具", version="0.1.0")
 
+# 工程根目录，用于定位静态文件，避免依赖启动时的工作目录
+BASE_DIR = Path(__file__).resolve().parent.parent
+
 
 # 启动时初始化数据库与默认密码
 @app.on_event("startup")
@@ -32,6 +35,19 @@ class LoginBody(BaseModel):
 
 class AnswerBody(BaseModel):
     answer: str
+
+
+class OptionIn(BaseModel):
+    label: str
+    text: str
+
+
+class QuestionEditBody(BaseModel):
+    type: str
+    content: str
+    answer: str = ""
+    analysis: str = ""
+    options: list[OptionIn] = []
 
 
 # ---------- 鉴权与健康检查 ----------
@@ -72,6 +88,9 @@ def _load_question(q) -> dict:
         )
     ]
     conn.close()
+    def _num(key):
+        return q[key] if key in q.keys() else 0
+
     return {
         "id": q["id"],
         "type": q["type"],
@@ -81,11 +100,11 @@ def _load_question(q) -> dict:
         "note": q["note"],
         "options": options,
         "record": {
-            "times": q["times"] or 0,
-            "correct_times": q["correct_times"] or 0,
-            "last_result": q["last_result"],
-            "is_wrong": q["is_wrong"] or 0,
-            "is_favorite": q["is_favorite"] or 0,
+            "times": _num("times"),
+            "correct_times": _num("correct_times"),
+            "last_result": q["last_result"] if "last_result" in q.keys() else None,
+            "is_wrong": _num("is_wrong"),
+            "is_favorite": _num("is_favorite"),
         },
     }
 
@@ -123,6 +142,55 @@ def get_question(question_id: int):
     if not q:
         raise HTTPException(status_code=404, detail="题目不存在")
     return _load_question(q)
+
+
+@app.put("/api/questions/{question_id}", dependencies=[Depends(auth.require_auth)])
+def update_question(question_id: int, body: QuestionEditBody):
+    """保存题目编辑：更新题型/题干/答案/解析，并整体替换选项。"""
+    if body.type not in ("single", "multi", "judge", "essay"):
+        raise HTTPException(status_code=400, detail="题型不合法")
+
+    conn = database.get_conn()
+    q = conn.execute("SELECT id FROM questions WHERE id=?", (question_id,)).fetchone()
+    if not q:
+        conn.close()
+        raise HTTPException(status_code=404, detail="题目不存在")
+
+    answer = body.answer.strip()
+    if body.type == "multi":
+        # 多选答案归一为字母去重、逗号分隔
+        answer = ",".join(sorted(set(ch for ch in answer if ch.isalpha())))
+
+    conn.execute(
+        """
+        UPDATE questions SET type=?, content=?, answer=?, analysis=? WHERE id=?
+        """,
+        (body.type, body.content.strip(), answer, body.analysis.strip(), question_id),
+    )
+    # 整体替换选项：先清旧选项，再写入新选项
+    conn.execute("DELETE FROM options WHERE question_id=?", (question_id,))
+    for opt in body.options:
+        conn.execute(
+            "INSERT INTO options (question_id, label, text) VALUES (?, ?, ?)",
+            (question_id, opt.label.strip(), opt.text.strip()),
+        )
+    conn.commit()
+    conn.close()
+    return {"ok": True}
+
+
+@app.delete("/api/questions/{question_id}", dependencies=[Depends(auth.require_auth)])
+def delete_question(question_id: int):
+    """删除整道题（选项、作答记录由外键级联删除）。"""
+    conn = database.get_conn()
+    q = conn.execute("SELECT id FROM questions WHERE id=?", (question_id,)).fetchone()
+    if not q:
+        conn.close()
+        raise HTTPException(status_code=404, detail="题目不存在")
+    conn.execute("DELETE FROM questions WHERE id=?", (question_id,))
+    conn.commit()
+    conn.close()
+    return {"ok": True}
 
 
 # ---------- 答题与记录 ----------
@@ -201,9 +269,9 @@ async def upload_import(file: UploadFile = File(...)):
 
 
 # ---------- 前端页面 ----------
-app.mount("/static", StaticFiles(directory="app/static"), name="static")
+app.mount("/static", StaticFiles(directory=str(BASE_DIR / "app" / "static")), name="static")
 
 
 @app.get("/")
 def index():
-    return FileResponse("app/static/index.html")
+    return FileResponse(str(BASE_DIR / "app" / "static" / "index.html"))
