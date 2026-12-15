@@ -65,6 +65,7 @@
   .opt.right{border-color:var(--green);background:var(--green-soft);}
   .opt.right .lab{background:var(--green);border-color:var(--green);color:#fff;}
   .opt.wrong{border-color:var(--red);background:var(--red-soft);}
+  .opt.wrong .lab{background:var(--red);border-color:var(--red);color:#fff;}
   .opt.sel{border-color:var(--primary);background:var(--primary-soft);}
   .opt.sel .lab{background:var(--primary);border-color:var(--primary);color:#fff;}
   .answer-line{padding:16px;font-size:15px;}
@@ -361,7 +362,8 @@ function renderQuestion() {
         <div class="lab">${o.label}</div><div>${o.text}</div>
       </div>`).join("");
   }
-  // 判断题：显示 对/错 按钮
+  // 判断题：显示 对/错 按钮；先清掉上一题残留的对错/勾选样式，未作答保持白色中性态
+  judgeBox.querySelectorAll(".opt").forEach(el => el.classList.remove("right", "wrong", "sel"));
   judgeBox.style.display = q.type === "judge" ? "flex" : "none";
   // 主观题：提供“查看参考答案”入口，不自动判分
   essayBox.style.display = q.type === "essay" ? "block" : "none";
@@ -410,9 +412,16 @@ async function submitAnswer(label) {
   const correctSet = (q.answer || "").match(/[A-H对错]/g) || [];
   const userSet = (label || "").match(/[A-H对错]/g) || [];
   document.querySelectorAll("#q-opts .opt, #judge-box .opt").forEach(el => {
+    // 先清除勾选态与上一轮残留的对错色，避免蓝色压住绿/红
+    el.classList.remove("sel", "right", "wrong");
     const lab = el.dataset.label;
-    if (correctSet.includes(lab)) el.classList.add("right");
-    if (userSet.includes(lab) && !correctSet.includes(lab)) el.classList.add("wrong");
+    if (correctSet.includes(lab)) {
+      // 正确项全部标绿（含漏选的）
+      el.classList.add("right");
+    } else if (userSet.includes(lab)) {
+      // 仅误选的错误项标红；没选的错误项保持白色
+      el.classList.add("wrong");
+    }
   });
   if (result.correct === false) {
     state.wrongCount++;
