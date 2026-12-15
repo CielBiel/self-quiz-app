@@ -1,0 +1,453 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>自用刷题工具</title>
+<style>
+  /* ===== 主题变量 ===== */
+  :root{
+    --bg:#f4f6fa; --card:#fff; --primary:#2563eb; --primary-soft:#e8f0fe;
+    --green:#16a34a; --green-soft:#e7f6ec; --red:#ef4444; --red-soft:#fdecec;
+    --text:#1f2937; --sub:#6b7280; --line:#e5e7eb; --radius:16px;
+  }
+  *{box-sizing:border-box;margin:0;padding:0;font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;}
+  body{background:#dfe5ee;color:var(--text);}
+  .phone{max-width:420px;margin:0 auto;min-height:100vh;background:var(--bg);position:relative;}
+  .view{display:none;padding-bottom:90px;}
+  .view.active{display:block;}
+
+  /* ===== 通用组件 ===== */
+  .topbar{background:var(--primary);color:#fff;padding:18px 16px;}
+  .topbar .row{display:flex;align-items:center;gap:10px;}
+  .back{font-size:24px;width:34px;cursor:pointer;}
+  .search{flex:1;background:#fff;border-radius:12px;height:42px;display:flex;align-items:center;padding:0 14px;color:#9ca3af;font-size:14px;}
+  .h1{font-size:20px;font-weight:700;padding:18px 16px 0;}
+  .section{margin:16px;}
+  .card{background:var(--card);border-radius:var(--radius);padding:14px;}
+  .muted{color:var(--sub);font-size:12px;}
+  .btn{display:block;width:100%;border:none;border-radius:14px;padding:14px;font-size:16px;font-weight:600;cursor:pointer;}
+  .btn.primary{background:var(--primary);color:#fff;}
+  .btn.ghost{background:#eef1f6;color:var(--primary);}
+
+  /* ===== 登录页 ===== */
+  #view-login .box{padding:60px 24px;}
+  #view-login h1{font-size:24px;margin-bottom:6px;}
+  .field{margin:18px 0;}
+  .field label{font-size:14px;color:var(--sub);display:block;margin-bottom:8px;}
+  .field input{width:100%;height:48px;border:1.5px solid var(--line);border-radius:12px;padding:0 14px;font-size:16px;}
+  .err{color:var(--red);font-size:13px;min-height:18px;margin-top:10px;}
+
+  /* ===== 题库列表 ===== */
+  .qb-card{background:var(--card);border-radius:var(--radius);padding:16px;display:flex;align-items:center;gap:12px;margin-bottom:12px;cursor:pointer;}
+  .qb-card .pic{width:44px;height:44px;border-radius:12px;background:var(--primary-soft);display:flex;align-items:center;justify-content:center;font-size:20px;}
+  .qb-card .meta{flex:1;}
+  .qb-card .meta .t{font-size:15px;font-weight:600;margin-bottom:4px;}
+  .tag{display:inline-block;background:#fef3c7;color:#b45309;font-size:11px;border-radius:6px;padding:1px 6px;margin-right:6px;}
+
+  /* ===== 题库详情宫格 ===== */
+  .feat{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;}
+  .feat .f{background:var(--card);border-radius:14px;padding:18px 8px;text-align:center;cursor:pointer;}
+  .feat .f .fic{font-size:26px;margin-bottom:6px;}
+  .feat .f .fn{font-size:13px;}
+  .feat .f.big{background:var(--green-soft);}
+  .feat .f.big.blue{background:var(--primary-soft);}
+
+  /* ===== 答题页 ===== */
+  .quiz-tabs{display:flex;gap:8px;padding:14px 16px 0;}
+  .quiz-tabs .tab{padding:6px 14px;border-radius:10px;font-size:13px;color:var(--sub);background:#eef1f6;}
+  .quiz-tabs .tab.on{background:var(--primary);color:#fff;}
+  .q-type{display:inline-block;background:var(--primary);color:#fff;font-size:12px;border-radius:6px;padding:2px 8px;margin-right:8px;}
+  .question{padding:18px 16px;font-size:18px;line-height:1.7;}
+  .opts{padding:0 16px;display:flex;flex-direction:column;gap:12px;}
+  .opt{border:1.5px solid var(--line);border-radius:14px;padding:14px 16px;display:flex;gap:12px;align-items:flex-start;background:var(--card);font-size:16px;cursor:pointer;}
+  .opt .lab{width:26px;height:26px;border-radius:50%;border:1.5px solid var(--line);display:flex;align-items:center;justify-content:center;font-size:14px;flex-shrink:0;}
+  .opt.right{border-color:var(--green);background:var(--green-soft);}
+  .opt.right .lab{background:var(--green);border-color:var(--green);color:#fff;}
+  .opt.wrong{border-color:var(--red);background:var(--red-soft);}
+  .answer-line{padding:16px;font-size:15px;}
+  .answer-line b.ok{color:var(--green);}
+  .stat{padding:0 16px;font-size:13px;color:var(--sub);display:flex;gap:18px;}
+  .analysis{margin:16px;background:var(--card);border-radius:var(--radius);padding:16px;}
+  .analysis h4{font-size:15px;margin-bottom:8px;}
+  .analysis p{font-size:14px;color:var(--sub);line-height:1.7;white-space:pre-wrap;}
+
+  .action-bar{position:sticky;bottom:0;background:var(--card);border-top:1px solid var(--line);display:flex;justify-content:space-around;align-items:center;padding:12px 8px;margin-top:20px;}
+  .ab{display:flex;flex-direction:column;align-items:center;gap:2px;font-size:12px;color:var(--sub);cursor:pointer;background:none;border:none;}
+  .ab .ai{font-size:22px;}
+  .ab.correct .ai{color:var(--green);}
+  .ab.wrong .ai{color:var(--red);}
+
+  /* ===== 答题卡 ===== */
+  .sheet-grid{display:grid;grid-template-columns:repeat(5,1fr);gap:14px;padding:8px 4px;}
+  .cell{aspect-ratio:1;border-radius:50%;background:var(--green-soft);color:var(--green);display:flex;align-items:center;justify-content:center;font-weight:600;cursor:pointer;}
+  .cell.err{background:var(--red-soft);color:var(--red);}
+  .cell.cur{outline:2px solid var(--primary);}
+  .dual{display:flex;gap:12px;padding:16px;}
+  .dual .btn{flex:1;}
+
+  /* ===== 设置页 ===== */
+  .set-group{background:var(--card);border-radius:var(--radius);margin:16px;overflow:hidden;}
+  .set-row{display:flex;justify-content:space-between;align-items:center;padding:16px;border-bottom:1px solid var(--line);font-size:15px;}
+  .set-row:last-child{border-bottom:none;}
+  .switch{width:46px;height:26px;border-radius:13px;background:#d1d5db;position:relative;flex-shrink:0;cursor:pointer;}
+  .switch.on{background:var(--green);}
+  .switch::after{content:"";position:absolute;width:22px;height:22px;border-radius:50%;background:#fff;top:2px;left:2px;}
+  .switch.on::after{left:22px;}
+  .seg{display:flex;gap:6px;}
+  .seg span{padding:4px 10px;border-radius:8px;font-size:13px;color:var(--sub);cursor:pointer;}
+  .seg span.on{background:var(--primary-soft);color:var(--primary);font-weight:600;}
+</style>
+</head>
+<body>
+<div class="phone">
+
+  <!-- ===== 登录 ===== -->
+  <div class="view active" id="view-login">
+    <div class="box">
+      <h1>自用刷题工具</h1>
+      <p class="muted">登录后开始练习，数据保存在自己的后端。</p>
+      <div class="field" style="margin-top:28px;">
+        <label>登录密码</label>
+        <input type="password" id="login-pwd" placeholder="请输入密码">
+      </div>
+      <button class="btn primary" onclick="doLogin()">登 录</button>
+      <div class="err" id="login-err"></div>
+    </div>
+  </div>
+
+  <!-- ===== 题库列表 ===== -->
+  <div class="view" id="view-home">
+    <div class="topbar">
+      <div class="row">
+        <div class="search">🔍 搜索题库、题目</div>
+        <div class="back" onclick="goSettings()">⚙️</div>
+      </div>
+    </div>
+    <div class="section">
+      <h3 style="font-size:17px;margin-bottom:12px;">我的学习空间</h3>
+      <div id="deck-list"></div>
+    </div>
+  </div>
+
+  <!-- ===== 题库详情 ===== -->
+  <div class="view" id="view-deck">
+    <div class="topbar" style="background:#fff;color:var(--text);">
+      <div class="row">
+        <div class="back" onclick="goHome()">‹</div>
+        <div style="font-size:17px;font-weight:600;" id="deck-title">题库</div>
+      </div>
+    </div>
+    <div class="section">
+      <div class="feat">
+        <div class="f big" onclick="startPractice('order')"><div class="fic">📋</div><div class="fn">顺序练习</div></div>
+        <div class="f" onclick="startPractice('random')"><div class="fic">🎯</div><div class="fn">随机练习</div></div>
+        <div class="f" onclick="startPractice('wrong')"><div class="fic">❌</div><div class="fn">易错题</div></div>
+        <div class="f" onclick="startPractice('favorite')"><div class="fic">⭐</div><div class="fn">收藏题</div></div>
+        <div class="f big blue" onclick="startPractice('order')"><div class="fic">✅</div><div class="fn">模拟考试</div></div>
+        <div class="f" onclick="goSheet()"><div class="fic">🔢</div><div class="fn">答题卡</div></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===== 答题页 ===== -->
+  <div class="view" id="view-quiz">
+    <div class="topbar" style="background:#fff;color:var(--text);padding:14px 16px;">
+      <div class="row">
+        <div class="back" onclick="goDeck()">‹</div>
+        <div class="quiz-tabs" style="padding:0;">
+          <div class="tab on">答题</div><div class="tab">背题</div><div class="tab">语音</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="question" id="q-content"></div>
+    <div class="opts" id="q-opts"></div>
+    <div class="opts" id="judge-box" style="display:none;">
+      <div class="opt" data-label="对" onclick="chooseJudge('对')"><div class="lab">✓</div><div>对（正确）</div></div>
+      <div class="opt" data-label="错" onclick="chooseJudge('错')"><div class="lab">✕</div><div>错（错误）</div></div>
+    </div>
+    <div class="section" id="essay-box" style="display:none;">
+      <button class="btn ghost" onclick="showEssayAnswer()">查看参考答案</button>
+    </div>
+
+    <div class="answer-line" id="q-answer" style="display:none;"></div>
+    <div class="stat" id="q-stat" style="display:none;"></div>
+
+    <div class="section" id="q-analysis-box" style="display:none;">
+      <div class="analysis">
+        <h4>参考答案 / 解析</h4>
+        <p id="q-analysis"></p>
+      </div>
+    </div>
+
+    <div class="action-bar">
+      <button class="ab" id="ab-fav" onclick="toggleFav()"><div class="ai">☆</div>收藏</button>
+      <button class="ab correct"><div class="ai">✓</div><span id="ab-correct">0</span></button>
+      <button class="ab wrong"><div class="ai">✕</div><span id="ab-wrong">0</span></button>
+      <button class="ab" onclick="goSheet()"><div class="ai">🔢</div>答题卡</button>
+    </div>
+  </div>
+
+  <!-- ===== 答题卡 / 成绩 ===== -->
+  <div class="view" id="view-sheet">
+    <div class="topbar" style="background:#fff;color:var(--text);">
+      <div class="row">
+        <div class="back" onclick="goQuiz()">‹</div>
+        <div style="font-size:17px;font-weight:600;">练习成绩</div>
+      </div>
+    </div>
+    <div class="dual">
+      <button class="btn ghost" onclick="restartPractice()">重新练习</button>
+      <button class="btn primary" onclick="goQuiz()">返回答题</button>
+    </div>
+    <div class="section">
+      <div class="card">
+        <h4 style="margin-bottom:14px;">试题范围（共 <span id="sheet-total">0</span> 题）</h4>
+        <div class="sheet-grid" id="sheet-grid"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===== 设置 ===== -->
+  <div class="view" id="view-settings">
+    <div class="topbar" style="background:#fff;color:var(--text);">
+      <div class="row">
+        <div class="back" onclick="goHome()">‹</div>
+        <div style="font-size:17px;font-weight:600;">设置</div>
+      </div>
+    </div>
+    <div class="set-group">
+      <div class="set-row">答对自动跳到下一题<div class="switch on" id="sw-autonext"></div></div>
+      <div class="set-row">选项乱序<div class="switch on" id="sw-shuffle"></div></div>
+      <div class="set-row">答题音效<div class="switch" id="sw-sound"></div></div>
+    </div>
+    <div class="set-group">
+      <div class="set-row">主题模式
+        <div class="seg"><span>☀️ 日间</span><span class="on">🌙 夜间</span><span>👁 护眼</span></div>
+      </div>
+      <div class="set-row">字体大小<div class="seg"><span>小号</span><span class="on">标准</span><span>大号</span></div></div>
+    </div>
+  </div>
+
+</div>
+
+<script>
+/* ================= 全局状态 ================= */
+const state = {
+  token: localStorage.getItem("token") || "",
+  deckId: null,
+  deckName: "",
+  questions: [],   // 当前练习的题目数组
+  idx: 0,
+  mode: "order",
+  answered: false,
+  correctCount: 0,
+  wrongCount: 0,
+};
+
+const TYPE_LABEL = { single: "单选", multi: "多选", judge: "判断", essay: "简答" };
+
+/* ================= 接口封装 ================= */
+async function api(path, options = {}) {
+  const headers = { "Authorization": "Bearer " + state.token, ...(options.headers || {}) };
+  const resp = await fetch(path, { ...options, headers });
+  if (resp.status === 401) { location.reload(); }
+  if (!resp.ok) throw new Error((await resp.json()).detail || "请求失败");
+  return resp.json();
+}
+
+/* ================= 视图切换 ================= */
+function go(id) {
+  document.querySelectorAll(".view").forEach(v => v.classList.remove("active"));
+  document.getElementById(id).classList.add("active");
+  window.scrollTo(0, 0);
+}
+
+/* ================= 登录 ================= */
+async function doLogin() {
+  const pwd = document.getElementById("login-pwd").value;
+  try {
+    const resp = await fetch("/api/login", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ password: pwd })
+    });
+    if (!resp.ok) { document.getElementById("login-err").textContent = "密码错误"; return; }
+    const data = await resp.json();
+    state.token = data.token;
+    localStorage.setItem("token", data.token);
+    goHome();
+  } catch (e) {
+    document.getElementById("login-err").textContent = "网络错误：" + e.message;
+  }
+}
+
+/* ================= 题库列表 ================= */
+async function goHome() {
+  go("view-home");
+  const decks = await api("/api/decks");
+  const box = document.getElementById("deck-list");
+  box.innerHTML = decks.map(d => `
+    <div class="qb-card" onclick="openDeck(${d.id}, '${d.name}')">
+      <div class="pic">📘</div>
+      <div class="meta">
+        <div class="t">${d.name}</div>
+        <div class="muted">${d.question_count} 题 · ${d.source || ""}</div>
+      </div>
+    </div>`).join("");
+}
+
+function openDeck(id, name) {
+  state.deckId = id; state.deckName = name;
+  document.getElementById("deck-title").textContent = name;
+  go("view-deck");
+}
+
+/* 数组洗牌（Fisher-Yates） */
+function shuffle(arr) {
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+/* ================= 开始练习 ================= */
+async function startPractice(mode) {
+  state.mode = mode;
+  let list = await api(`/api/decks/${state.deckId}/questions?mode=${mode}`);
+  // 随机练习：打乱题目顺序
+  if (mode === "random") list = shuffle([...list]);
+  state.questions = list;
+  state.idx = 0;
+  state.correctCount = 0; state.wrongCount = 0;
+  if (list.length === 0) { alert("当前分类下暂无题目"); return; }
+  renderQuestion();
+  go("view-quiz");
+}
+
+/* ================= 渲染单题 ================= */
+function renderQuestion() {
+  const q = state.questions[state.idx];
+  state.answered = false;
+
+  document.getElementById("q-content").innerHTML =
+    `<span class="q-type">${TYPE_LABEL[q.type]}</span>${q.content}`;
+
+  const optsBox = document.getElementById("q-opts");
+  const judgeBox = document.getElementById("judge-box");
+  const essayBox = document.getElementById("essay-box");
+
+  // 单选/多选：渲染选项
+  optsBox.style.display = q.options.length ? "flex" : "none";
+  if (q.options.length) {
+    optsBox.innerHTML = q.options.map(o => `
+      <div class="opt" data-label="${o.label}" onclick="chooseOption('${o.label}')">
+        <div class="lab">${o.label}</div><div>${o.text}</div>
+      </div>`).join("");
+  }
+  // 判断题：显示 对/错 按钮
+  judgeBox.style.display = q.type === "judge" ? "flex" : "none";
+  // 主观题：提供“查看参考答案”入口，不自动判分
+  essayBox.style.display = q.type === "essay" ? "block" : "none";
+
+  // 隐藏判分与解析，等待作答
+  document.getElementById("q-answer").style.display = "none";
+  document.getElementById("q-stat").style.display = "none";
+  document.getElementById("q-analysis-box").style.display = "none";
+  document.getElementById("ab-fav").querySelector(".ai").textContent = q.record.is_favorite ? "★" : "☆";
+  document.getElementById("ab-correct").textContent = state.correctCount;
+  document.getElementById("ab-wrong").textContent = state.wrongCount;
+}
+
+/* ================= 提交作答 ================= */
+function chooseOption(label) { submitAnswer(label); }
+function chooseJudge(label) { submitAnswer(label); }
+
+async function submitAnswer(label) {
+  if (state.answered) return;
+  state.answered = true;
+  const q = state.questions[state.idx];
+
+  const result = await api(`/api/questions/${q.id}/answer`, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ answer: label })
+  });
+
+  // 渲染判分：标出正确项与误选项（覆盖选项区与判断区）
+  document.querySelectorAll("#q-opts .opt, #judge-box .opt").forEach(el => {
+    if (el.dataset.label === q.answer) el.classList.add("right");
+  });
+  if (result.correct === false) {
+    const wrongEl = document.querySelector(`#q-opts .opt[data-label="${label}"], #judge-box .opt[data-label="${label}"]`);
+    if (wrongEl) wrongEl.classList.add("wrong");
+    state.wrongCount++;
+  } else if (result.correct === true) {
+    state.correctCount++;
+  }
+
+  // 答案与统计
+  const ans = document.getElementById("q-answer");
+  ans.style.display = "block";
+  ans.innerHTML = `正确答案 <b class="ok">${q.answer}</b>　你选择 ${label}`;
+  const stat = document.getElementById("q-stat");
+  stat.style.display = "flex";
+  stat.innerHTML = `<span>作答 ${result.times} 次</span><span>正确率 ${result.accuracy}%</span>`;
+
+  // 解析 / 参考答案
+  const box = document.getElementById("q-analysis-box");
+  box.style.display = "block";
+  document.getElementById("q-analysis").textContent = q.analysis || q.answer || "（暂无解析）";
+
+  document.getElementById("ab-correct").textContent = state.correctCount;
+  document.getElementById("ab-wrong").textContent = state.wrongCount;
+}
+
+/* 简答/论述：查看参考答案（不自动判分） */
+function showEssayAnswer() {
+  const q = state.questions[state.idx];
+  document.getElementById("q-analysis-box").style.display = "block";
+  document.getElementById("q-analysis").textContent = q.answer;
+}
+
+/* ================= 收藏 ================= */
+async function toggleFav() {
+  const q = state.questions[state.idx];
+  const r = await api(`/api/questions/${q.id}/favorite`, { method: "POST" });
+  document.getElementById("ab-fav").querySelector(".ai").textContent = r.is_favorite ? "★" : "☆";
+}
+
+/* ================= 答题卡 ================= */
+async function goSheet() {
+  go("view-sheet");
+  const sheet = await api(`/api/decks/${state.deckId}/sheet`);
+  document.getElementById("sheet-total").textContent = sheet.length;
+  const grid = document.getElementById("sheet-grid");
+  grid.innerHTML = sheet.map((s, i) => `
+    <div class="cell ${s.last_result === "wrong" ? "err" : ""} ${i === state.idx ? "cur" : ""}"
+         onclick="jumpTo(${i})">${i + 1}</div>`).join("");
+}
+
+function jumpTo(i) {
+  state.idx = i;
+  renderQuestion();
+  go("view-quiz");
+}
+
+function restartPractice() {
+  state.correctCount = 0; state.wrongCount = 0; state.idx = 0;
+  renderQuestion(); go("view-quiz");
+}
+
+function goDeck() { go("view-deck"); }
+function goQuiz() { go("view-quiz"); }
+function goSettings() { go("view-settings"); }
+
+/* ================= 初始化：已登录则进首页 ================= */
+(async function init() {
+  if (!state.token) { go("view-login"); return; }
+  try { await goHome(); } catch (e) { go("view-login"); }
+})();
+</script>
+</body>
+</html>
