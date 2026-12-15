@@ -181,6 +181,11 @@
       </div>
     </div>
 
+    <!-- 答错 / 主观题：手动点击进入下一题 -->
+    <div class="section" id="next-box" style="display:none;">
+      <button class="btn primary" onclick="nextQuestion()">下一题</button>
+    </div>
+
     <div class="action-bar">
       <button class="ab" id="ab-fav" onclick="toggleFav()"><div class="ai">☆</div>收藏</button>
       <button class="ab correct"><div class="ai">✓</div><span id="ab-correct">0</span></button>
@@ -355,6 +360,7 @@ function renderQuestion() {
   document.getElementById("q-answer").style.display = "none";
   document.getElementById("q-stat").style.display = "none";
   document.getElementById("q-analysis-box").style.display = "none";
+  document.getElementById("next-box").style.display = "none";
   document.getElementById("ab-fav").querySelector(".ai").textContent = q.record.is_favorite ? "★" : "☆";
   document.getElementById("ab-correct").textContent = state.correctCount;
   document.getElementById("ab-wrong").textContent = state.wrongCount;
@@ -401,6 +407,24 @@ async function submitAnswer(label) {
 
   document.getElementById("ab-correct").textContent = state.correctCount;
   document.getElementById("ab-wrong").textContent = state.wrongCount;
+
+  // 答对：停留约 1 秒后自动跳下一题；答错：出现“下一题”按钮手动翻页
+  if (result.correct === true) {
+    setTimeout(nextQuestion, 1000);
+  } else if (result.correct === false) {
+    document.getElementById("next-box").style.display = "block";
+  }
+}
+
+/* 进入下一题；已是最后一题则跳回答题卡成绩页 */
+function nextQuestion() {
+  if (state.idx < state.questions.length - 1) {
+    state.idx++;
+    renderQuestion();
+    go("view-quiz");
+  } else {
+    goSheet();
+  }
 }
 
 /* 简答/论述：查看参考答案（不自动判分） */
