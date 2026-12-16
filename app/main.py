@@ -351,4 +351,9 @@ app.mount("/static", StaticFiles(directory=str(BASE_DIR / "app" / "static")), na
 
 @app.get("/")
 def index():
-    return FileResponse(str(BASE_DIR / "app" / "static" / "index.html"))
+    # 前端为内联单页：禁用浏览器缓存，保证更新后手机/电脑都能拿到最新页面
+    resp = FileResponse(str(BASE_DIR / "app" / "static" / "index.html"))
+    resp.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
+    resp.headers["Pragma"] = "no-cache"
+    resp.headers["Expires"] = "0"
+    return resp

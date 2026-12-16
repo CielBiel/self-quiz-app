@@ -620,6 +620,15 @@ function shuffle(arr) {
   return arr;
 }
 
+/* 默认作答记录：未作答题后端可能不带 record，这里兜底成完整对象，
+   避免渲染/重练时访问空值字段报错导致按钮"点了没反应" */
+function defaultRecord() {
+  return {
+    times: 0, correct_times: 0, streak: 0,
+    last_result: null, is_wrong: 0, is_favorite: 0,
+  };
+}
+
 /* ================= 开始练习 ================= */
 async function startPractice(mode, qtype) {
   state.mode = mode;
@@ -629,6 +638,8 @@ async function startPractice(mode, qtype) {
   if (state.qtype) list = list.filter(q => q.type === state.qtype);
   // 随机练习：打乱题目顺序
   if (mode === "random") list = shuffle([...list]);
+  // 兜底：每题补全 record 字段，杜绝空值
+  list.forEach(q => { q.record = Object.assign(defaultRecord(), q.record || {}); });
   state.questions = list;
   state.idx = 0;
   state.viewMode = "answer";
@@ -1016,14 +1027,20 @@ async function toggleFav() {
 /* ================= 答题卡 ================= */
 async function goSheet() {
   go("view-sheet");
-  const sheet = await api(`/api/decks/${state.deckId}/sheet`);
-  document.getElementById("sheet-total").textContent = sheet.length;
-  const grid = document.getElementById("sheet-grid");
-  grid.innerHTML = sheet.map((s, i) => {
-    const cls = s.last_result === "wrong" ? "err" : s.last_result === "correct" ? "ok" : "";
-    return `<div class="cell ${cls} ${i === state.idx ? "cur" : ""}"
-         onclick="jumpTo(${i})">${i + 1}</div>`;
-  }).join("");
+  try {
+    const sheet = await api(`/api/decks/${state.deckId}/sheet`);
+    document.getElementById("sheet-total").textContent = sheet.length;
+    const grid = document.getElementById("sheet-grid");
+    grid.innerHTML = sheet.map((s, i) => {
+      const cls = s.last_result === "wrong" ? "err" : s.last_result === "correct" ? "ok" : "";
+      return `<div class="cell ${cls} ${i === state.idx ? "cur" : ""}"
+           onclick="jumpTo(${i})">${i + 1}</div>`;
+    }).join("");
+  } catch (e) {
+    console.error("答题卡加载失败：", e);
+    alert("答题卡加载失败：" + (e && e.message ? e.message : e));
+    goDeck();
+  }
 }
 
 function jumpTo(i) {
@@ -1074,16 +1091,27 @@ function bindSwipe() {
 }
 
 function restartPractice() {
-  // 只重置本轮界面进度（答题卡回白、计数归零）；后端错题本、收藏与累计次数均保留不清
-  state.correctCount = 0; state.wrongCount = 0; state.idx = 0;
-  state.viewMode = "answer";
-  // 同步清掉本地题目缓存里的作答状态，避免本轮界面残留旧颜色（不写后端）
-  state.questions.forEach(q => {
-    q.record.times = 0; q.record.correct_times = 0;
-    q.record.last_result = null; q.record.is_wrong = 0;
-  });
-  syncTabs();
-  renderQuestion(); go("view-quiz");
+  try {
+    // 题目列表异常为空时回题库页提示，避免渲染空题导致按钮"点了没反应"
+    if (!state.questions || state.questions.length === 0) {
+      alert("当前练习暂无题目"); goDeck(); return;
+    }
+    // 只重置本轮界面进度（答题卡回白、计数归零）；后端错题本、收藏与累计次数均保留不清
+    state.correctCount = 0; state.wrongCount = 0; state.idx = 0;
+    state.viewMode = "answer";
+    // 清本地缓存作答状态，避免界面残留旧颜色（不写后端）；record 判空兜底
+    state.questions.forEach(q => {
+      q.record = Object.assign(defaultRecord(), q.record || {});
+      q.record.times = 0; q.record.correct_times = 0;
+      q.record.last_result = null; q.record.is_wrong = 0;
+    });
+    syncTabs();
+    renderQuestion(); go("view-quiz");
+  } catch (e) {
+    console.error("重新练习失败：", e);
+    alert("重新练习出现问题：" + (e && e.message ? e.message : e));
+    goDeck();
+  }
 }
 
 function goDeck() { loadDeckStats(); go("view-deck"); }
@@ -1128,20 +1156,25 @@ const exam = {
 
 /* 进入考试设置页：拉取全部题目并统计各题型库存 */
 async function openExamSetup() {
-  const all = await api(`/api/decks/${state.deckId}/questions?mode=order`);
-  exam.pool = all;
-  const counts = { single: 0, multi: 0, judge: 0, essay: 0 };
-  all.forEach(q => { if (counts[q.type] !== undefined) counts[q.type]++; });
-  exam.stock = counts;
+  try {
+    const all = await api(`/api/decks/${state.deckId}/questions?mode=order`);
+    exam.pool = all;
+    const counts = { single: 0, multi: 0, judge: 0, essay: 0 };
+    all.forEach(q => { if (counts[q.type] !== undefined) counts[q.type]++; });
+    exam.stock = counts;
 
-  document.getElementById("exam-type-rows").innerHTML = EXAM_TYPES.map(t => `
-    <div class="setup-row">
-      <div class="t">${t.label}<div class="sub">库存 ${counts[t.key]} 道</div></div>
-      <input type="number" min="0" max="${counts[t.key]}" value="10" data-count="${t.key}" oninput="updateExamSummary()">
-      <input type="number" min="0" step="0.5" value="1" data-score="${t.key}" oninput="updateExamSummary()">
-    </div>`).join("");
-  updateExamSummary();
-  go("view-exam-setup");
+    document.getElementById("exam-type-rows").innerHTML = EXAM_TYPES.map(t => `
+      <div class="setup-row">
+        <div class="t">${t.label}<div class="sub">库存 ${counts[t.key]} 道</div></div>
+        <input type="number" min="0" max="${counts[t.key]}" value="10" data-count="${t.key}" oninput="updateExamSummary()">
+        <input type="number" min="0" step="0.5" value="1" data-score="${t.key}" oninput="updateExamSummary()">
+      </div>`).join("");
+    updateExamSummary();
+    go("view-exam-setup");
+  } catch (e) {
+    console.error("进入模拟考试失败：", e);
+    alert("进入模拟考试失败：" + (e && e.message ? e.message : e));
+  }
 }
 
 /* 实时汇总总题数与总分 */
