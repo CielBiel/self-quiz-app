@@ -29,6 +29,7 @@
   .btn{display:block;width:100%;border:none;border-radius:14px;padding:14px;font-size:16px;font-weight:600;cursor:pointer;}
   .btn.primary{background:var(--primary);color:#fff;}
   .btn.ghost{background:#eef1f6;color:var(--primary);}
+  .btn.outline{background:#fff;color:var(--primary);border:1.5px solid var(--primary);}
 
   /* ===== 登录页 ===== */
   #view-login .box{padding:60px 24px;}
@@ -281,7 +282,7 @@
       </div>
     </div>
     <div class="dual">
-      <button class="btn ghost" onclick="restartPractice()">重新练习</button>
+      <button class="btn outline" onclick="restartPractice()">重新练习</button>
       <button class="btn primary" onclick="goQuiz()">返回答题</button>
     </div>
     <div class="section">
@@ -508,6 +509,7 @@ const state = {
   wrongStreak: 3,  // 连续答对几次自动移出错题本（0=不移除）
   qtype: null,     // 当前练习限定的题型（错题分组进入时使用）
   stats: null,     // 错题/收藏数量统计
+  sessionResults: {},  // 本轮作答覆盖层：{题目id: 'correct'|'wrong'}，仅用于答题卡本轮上色，不写后端
 };
 
 const TYPE_LABEL = { single: "单选", multi: "多选", judge: "判断", essay: "简答" };
@@ -644,6 +646,7 @@ async function startPractice(mode, qtype) {
   state.idx = 0;
   state.viewMode = "answer";
   state.correctCount = 0; state.wrongCount = 0;
+  state.sessionResults = {};  // 新开一套练习，清空本轮答题卡上色记录
   syncTabs();
   if (list.length === 0) { alert("当前分类下暂无题目"); return; }
   renderQuestion();
@@ -810,8 +813,10 @@ async function submitAnswer(label) {
   });
   if (result.correct === false) {
     state.wrongCount++;
+    state.sessionResults[q.id] = "wrong";
   } else if (result.correct === true) {
     state.correctCount++;
+    state.sessionResults[q.id] = "correct";
   }
 
   // 答案与统计
@@ -1032,7 +1037,9 @@ async function goSheet() {
     document.getElementById("sheet-total").textContent = sheet.length;
     const grid = document.getElementById("sheet-grid");
     grid.innerHTML = sheet.map((s, i) => {
-      const cls = s.last_result === "wrong" ? "err" : s.last_result === "correct" ? "ok" : "";
+      // 颜色只反映本轮作答：本轮答过的上色，其余回白；后端历史记录不在此叠加
+      const res = state.sessionResults[s.id];
+      const cls = res === "wrong" ? "err" : res === "correct" ? "ok" : "";
       return `<div class="cell ${cls} ${i === state.idx ? "cur" : ""}"
            onclick="jumpTo(${i})">${i + 1}</div>`;
     }).join("");
@@ -1099,6 +1106,7 @@ function restartPractice() {
     // 只重置本轮界面进度（答题卡回白、计数归零）；后端错题本、收藏与累计次数均保留不清
     state.correctCount = 0; state.wrongCount = 0; state.idx = 0;
     state.viewMode = "answer";
+    state.sessionResults = {};  // 清空本轮答题卡上色记录，网格全部回白
     // 清本地缓存作答状态，避免界面残留旧颜色（不写后端）；record 判空兜底
     state.questions.forEach(q => {
       q.record = Object.assign(defaultRecord(), q.record || {});
