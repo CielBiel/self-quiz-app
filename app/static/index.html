@@ -47,11 +47,23 @@
 
   /* ===== 题库详情宫格 ===== */
   .feat{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;}
-  .feat .f{background:var(--card);border-radius:14px;padding:18px 8px;text-align:center;cursor:pointer;}
+  .feat .f{background:var(--card);border-radius:14px;padding:18px 8px;text-align:center;cursor:pointer;position:relative;}
   .feat .f .fic{font-size:26px;margin-bottom:6px;}
   .feat .f .fn{font-size:13px;}
   .feat .f.big{background:var(--green-soft);}
   .feat .f.big.blue{background:var(--primary-soft);}
+  /* 入口右上角数量角标 */
+  .feat .f .badge{position:absolute;top:8px;right:10px;min-width:18px;height:18px;border-radius:9px;background:var(--red);color:#fff;font-size:11px;line-height:18px;padding:0 5px;box-sizing:border-box;}
+  .feat .f .badge.hide{display:none;}
+  /* 错题本汇总页 */
+  .wrong-hero{text-align:center;padding:26px 16px;}
+  .wrong-hero .wh-num{font-size:36px;font-weight:700;color:var(--red);}
+  .wrong-hero .wh-label{font-size:13px;color:var(--sub);margin-top:4px;}
+  .type-row{display:flex;justify-content:space-between;align-items:center;padding:16px 4px;border-bottom:1px solid var(--line);cursor:pointer;}
+  .type-row:last-child{border-bottom:none;}
+  .type-row .tr-label{font-size:15px;}
+  .type-row .tr-count{font-size:14px;color:var(--sub);}
+  .type-row.disabled{opacity:.4;pointer-events:none;}
 
   /* ===== 答题页 ===== */
   .quiz-tabs{display:flex;gap:8px;padding:14px 16px 0;}
@@ -200,8 +212,8 @@
       <div class="feat">
         <div class="f big" onclick="startPractice('order')"><div class="fic">📋</div><div class="fn">顺序练习</div></div>
         <div class="f" onclick="startPractice('random')"><div class="fic">🎯</div><div class="fn">随机练习</div></div>
-        <div class="f" onclick="startPractice('wrong')"><div class="fic">❌</div><div class="fn">易错题</div></div>
-        <div class="f" onclick="startPractice('favorite')"><div class="fic">⭐</div><div class="fn">收藏题</div></div>
+        <div class="f" onclick="openWrongHub()"><div class="fic">❌</div><div class="fn">易错题</div><div class="badge hide" id="badge-wrong">0</div></div>
+        <div class="f" onclick="startPractice('favorite')"><div class="fic">⭐</div><div class="fn">收藏题</div><div class="badge hide" id="badge-fav">0</div></div>
         <div class="f big blue" onclick="openExamSetup()"><div class="fic">✅</div><div class="fn">模拟考试</div></div>
         <div class="f" onclick="goSheet()"><div class="fic">🔢</div><div class="fn">答题卡</div></div>
       </div>
@@ -277,6 +289,25 @@
         <h4 style="margin-bottom:14px;">试题范围（共 <span id="sheet-total">0</span> 题）</h4>
         <div class="sheet-grid" id="sheet-grid"></div>
       </div>
+    </div>
+  </div>
+
+  <!-- ===== 错题本汇总 ===== -->
+  <div class="view" id="view-wrong">
+    <div class="topbar" style="background:#fff;color:var(--text);">
+      <div class="row">
+        <div class="back" onclick="goDeck()">‹</div>
+        <div style="font-size:17px;font-weight:600;">错题本</div>
+      </div>
+    </div>
+    <div class="section">
+      <div class="card wrong-hero">
+        <div class="wh-num" id="wrong-total">0</div>
+        <div class="wh-label">全部错题（题）</div>
+      </div>
+    </div>
+    <div class="section">
+      <div class="card" id="wrong-type-list"></div>
     </div>
   </div>
 
@@ -475,6 +506,8 @@ const state = {
   wrongCount: 0,
   picked: [],      // 多选题当前勾选的选项标号
   wrongStreak: 3,  // 连续答对几次自动移出错题本（0=不移除）
+  qtype: null,     // 当前练习限定的题型（错题分组进入时使用）
+  stats: null,     // 错题/收藏数量统计
 };
 
 const TYPE_LABEL = { single: "单选", multi: "多选", judge: "判断", essay: "简答" };
@@ -528,11 +561,55 @@ async function goHome() {
     </div>`).join("");
 }
 
-function openDeck(id, name) {
+async function openDeck(id, name) {
   state.deckId = id; state.deckName = name;
   document.getElementById("deck-title").textContent = name;
   go("view-deck");
+  await loadDeckStats();
 }
+
+/* 拉取错题/收藏数量，回填宫格角标 */
+async function loadDeckStats() {
+  try {
+    const s = await api(`/api/decks/${state.deckId}/stats`);
+    state.stats = s;
+    setBadge("badge-wrong", s.wrong_total);
+    setBadge("badge-fav", s.favorite_total);
+    return s;
+  } catch (e) { return null; }
+}
+
+function setBadge(id, n) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.textContent = n;
+  el.classList.toggle("hide", !n);
+}
+
+/* 错题分组定义：单选 / 多选 / 判断 / 简答·论述 */
+const WRONG_GROUPS = [
+  { key: "single", label: "单选题" },
+  { key: "multi",  label: "多选题" },
+  { key: "judge",  label: "判断题" },
+  { key: "essay",  label: "简答·论述" },
+];
+
+/* 进入错题本汇总页：总数 + 按题型分组 */
+async function openWrongHub() {
+  const s = await loadDeckStats();
+  const total = s ? s.wrong_total : 0;
+  document.getElementById("wrong-total").textContent = total;
+  const by = s ? s.wrong_by_type : {};
+  document.getElementById("wrong-type-list").innerHTML = WRONG_GROUPS.map(g => {
+    const n = by[g.key] || 0;
+    return `<div class="type-row ${n === 0 ? "disabled" : ""}" onclick="enterWrongGroup('${g.key}')">
+      <div class="tr-label">${g.label}</div><div class="tr-count">${n} 道 ›</div></div>`;
+  }).join("");
+  go("view-wrong");
+}
+
+/* 进入某一题型的错题练习 */
+function enterWrongGroup(type) { startPractice("wrong", type); }
 
 /* 数组洗牌（Fisher-Yates） */
 function shuffle(arr) {
@@ -544,9 +621,12 @@ function shuffle(arr) {
 }
 
 /* ================= 开始练习 ================= */
-async function startPractice(mode) {
+async function startPractice(mode, qtype) {
   state.mode = mode;
+  state.qtype = qtype || null;
   let list = await api(`/api/decks/${state.deckId}/questions?mode=${mode}`);
+  // 错题分组进入时，只保留指定题型
+  if (state.qtype) list = list.filter(q => q.type === state.qtype);
   // 随机练习：打乱题目顺序
   if (mode === "random") list = shuffle([...list]);
   state.questions = list;
@@ -993,14 +1073,11 @@ function bindSwipe() {
   });
 }
 
-async function restartPractice() {
-  // 仅顺序/随机练习重置后端作答记录；错题、收藏练习保留原有筛选与标记
-  if (state.mode === "order" || state.mode === "random") {
-    await api(`/api/decks/${state.deckId}/reset`, { method: "POST" });
-  }
+function restartPractice() {
+  // 只重置本轮界面进度（答题卡回白、计数归零）；后端错题本、收藏与累计次数均保留不清
   state.correctCount = 0; state.wrongCount = 0; state.idx = 0;
   state.viewMode = "answer";
-  // 同步清掉本地题目缓存里的作答状态，避免本轮界面残留旧颜色
+  // 同步清掉本地题目缓存里的作答状态，避免本轮界面残留旧颜色（不写后端）
   state.questions.forEach(q => {
     q.record.times = 0; q.record.correct_times = 0;
     q.record.last_result = null; q.record.is_wrong = 0;
@@ -1009,7 +1086,7 @@ async function restartPractice() {
   renderQuestion(); go("view-quiz");
 }
 
-function goDeck() { go("view-deck"); }
+function goDeck() { loadDeckStats(); go("view-deck"); }
 function goQuiz() { go("view-quiz"); }
 
 /* ================= 设置：错题自动移出阈值 ================= */

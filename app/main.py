@@ -261,7 +261,42 @@ def answer_sheet(deck_id: int):
     return [{"id": r["id"], "last_result": r["last_result"]} for r in rows]
 
 
-@app.post("/api/decks/{deck_id}/reset", dependencies=[Depends(auth.require_auth)])
+@app.get("/api/decks/{deck_id}/stats", dependencies=[Depends(auth.require_auth)])
+def deck_stats(deck_id: int):
+    """
+    错题 / 收藏统计：错题总数、收藏总数，以及错题按题型分组数量。
+    题型分组：single 单选 / multi 多选 / judge 判断 / essay 简答·论述。
+    """
+    conn = database.get_conn()
+    totals = conn.execute(
+        """
+        SELECT
+            SUM(CASE WHEN r.is_wrong = 1 THEN 1 ELSE 0 END) AS wrong,
+            SUM(CASE WHEN r.is_favorite = 1 THEN 1 ELSE 0 END) AS fav
+        FROM questions q LEFT JOIN records r ON r.question_id = q.id
+        WHERE q.deck_id = ?
+        """,
+        (deck_id,),
+    ).fetchone()
+    rows = conn.execute(
+        """
+        SELECT q.type, COUNT(*) AS n
+        FROM questions q JOIN records r ON r.question_id = q.id
+        WHERE q.deck_id = ? AND r.is_wrong = 1
+        GROUP BY q.type
+        """,
+        (deck_id,),
+    ).fetchall()
+    conn.close()
+
+    by_type = {"single": 0, "multi": 0, "judge": 0, "essay": 0}
+    for r in rows:
+        by_type[r["type"]] = r["n"]
+    return {
+        "wrong_total": totals["wrong"] or 0,
+        "favorite_total": totals["fav"] or 0,
+        "wrong_by_type": by_type,
+    }
 def reset_deck(deck_id: int):
     """重置本套题作答记录（清对错/次数/错题标记，保留收藏），供“重新练习”使用。"""
     return answer_service.reset_deck_records(deck_id)
