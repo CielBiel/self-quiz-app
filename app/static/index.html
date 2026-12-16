@@ -125,6 +125,32 @@
   .judge-pick button{flex:1;padding:14px;border-radius:12px;border:1.5px solid var(--line);background:#fff;font-size:16px;cursor:pointer;}
   .judge-pick button.on{border-color:var(--green);background:var(--green-soft);color:var(--green);font-weight:600;}
   .edit-actions{padding:16px;display:flex;flex-direction:column;gap:10px;}
+
+  /* ===== 模拟考试 ===== */
+  .exam-summary{display:flex;gap:12px;padding:16px;}
+  .exam-summary .box{flex:1;background:var(--bg);border-radius:12px;text-align:center;padding:14px 6px;}
+  .exam-summary .num{font-size:22px;font-weight:700;color:var(--primary);}
+  .exam-summary .lab{font-size:12px;color:var(--sub);margin-top:4px;}
+  .setup-row{display:flex;align-items:center;gap:10px;padding:14px 16px;border-bottom:1px solid var(--line);}
+  .setup-row:last-child{border-bottom:none;}
+  .setup-row .t{flex:1;font-size:15px;}
+  .setup-row .t .sub{font-size:12px;color:var(--sub);}
+  .setup-row input{width:64px;height:38px;border:1.5px solid var(--line);border-radius:10px;text-align:center;font-size:15px;background:#fff;}
+  .exam-timer{font-weight:700;color:var(--primary);}
+  .exam-timer.warn{color:var(--red);}
+  .exam-progress{font-size:13px;color:var(--sub);}
+  .result-hero{text-align:center;padding:26px 16px 10px;}
+  .result-hero .score{font-size:40px;font-weight:800;color:var(--primary);}
+  .result-hero .total{font-size:15px;color:var(--sub);}
+  .result-hero .pass{display:inline-block;margin-top:10px;padding:4px 14px;border-radius:10px;font-size:14px;font-weight:600;}
+  .result-hero .pass.ok{background:var(--green-soft);color:var(--green);}
+  .result-hero .pass.no{background:var(--red-soft);color:var(--red);}
+  .result-stats{display:flex;gap:10px;padding:0 16px 16px;}
+  .result-stats .s{flex:1;background:var(--bg);border-radius:12px;padding:12px 6px;text-align:center;}
+  .result-stats .s .n{font-size:18px;font-weight:700;}
+  .result-stats .s .l{font-size:12px;color:var(--sub);}
+  .review-item{margin:16px;background:var(--card);border-radius:var(--radius);padding:16px;}
+  .review-item .head{display:flex;gap:8px;align-items:center;margin-bottom:8px;font-size:13px;color:var(--sub);}
 </style>
 </head>
 <body>
@@ -172,7 +198,7 @@
         <div class="f" onclick="startPractice('random')"><div class="fic">🎯</div><div class="fn">随机练习</div></div>
         <div class="f" onclick="startPractice('wrong')"><div class="fic">❌</div><div class="fn">易错题</div></div>
         <div class="f" onclick="startPractice('favorite')"><div class="fic">⭐</div><div class="fn">收藏题</div></div>
-        <div class="f big blue" onclick="startPractice('order')"><div class="fic">✅</div><div class="fn">模拟考试</div></div>
+        <div class="f big blue" onclick="openExamSetup()"><div class="fic">✅</div><div class="fn">模拟考试</div></div>
         <div class="f" onclick="goSheet()"><div class="fic">🔢</div><div class="fn">答题卡</div></div>
       </div>
     </div>
@@ -310,6 +336,113 @@
         <div class="seg"><span>☀️ 日间</span><span class="on">🌙 夜间</span><span>👁 护眼</span></div>
       </div>
       <div class="set-row">字体大小<div class="seg"><span>小号</span><span class="on">标准</span><span>大号</span></div></div>
+    </div>
+  </div>
+
+  <!-- ===== 模拟考试 · 设置 ===== -->
+  <div class="view" id="view-exam-setup">
+    <div class="topbar">
+      <div class="row">
+        <div class="back" onclick="goDeck()">‹</div>
+        <div style="font-size:17px;font-weight:600;">模拟考试</div>
+      </div>
+    </div>
+
+    <div class="section">
+      <div class="card">
+        <div id="exam-type-rows"></div>
+      </div>
+    </div>
+
+    <div class="exam-summary">
+      <div class="box"><div class="num" id="exam-total-count">0</div><div class="lab">总题数</div></div>
+      <div class="box"><div class="num" id="exam-total-score">0</div><div class="lab">总分</div></div>
+    </div>
+
+    <div class="set-group">
+      <div class="setup-row">
+        <div class="t">考试时间<div class="sub">到时自动交卷（分钟）</div></div>
+        <input type="number" id="exam-duration" min="1" value="45">
+      </div>
+      <div class="setup-row">
+        <div class="t">及格分数<div class="sub">留空或填 0 表示不判断及格</div></div>
+        <input type="number" id="exam-pass" min="0" value="0">
+      </div>
+      <div class="set-row">选项乱序<div class="switch" id="exam-shuffle" onclick="toggleExamShuffle()"></div></div>
+    </div>
+
+    <div class="section">
+      <button class="btn primary" onclick="startExam()">开始考试</button>
+    </div>
+  </div>
+
+  <!-- ===== 模拟考试 · 答题 ===== -->
+  <div class="view" id="view-exam-quiz">
+    <div class="topbar">
+      <div class="row">
+        <div class="back" onclick="examExit()">‹</div>
+        <div style="flex:1;"></div>
+        <div class="exam-progress" id="exam-progress">1 / 0</div>
+        <div class="exam-timer" id="exam-timer">45:00</div>
+      </div>
+    </div>
+    <div class="question" id="exam-content"></div>
+    <div class="opts" id="exam-opts"></div>
+    <div class="opts" id="exam-judge" style="display:none;">
+      <div class="opt" data-label="对" onclick="examPickJudge('对')"><div class="lab">✓</div><div>对（正确）</div></div>
+      <div class="opt" data-label="错" onclick="examPickJudge('错')"><div class="lab">✕</div><div>错（错误）</div></div>
+    </div>
+    <div class="section" id="exam-essay-box" style="display:none;">
+      <button class="btn ghost" onclick="examShowEssay()">查看参考答案</button>
+    </div>
+
+    <div class="action-bar">
+      <button class="ab" onclick="examPrev()"><div class="ai">‹</div>上一题</button>
+      <button class="ab" onclick="goExamSheet()"><div class="ai">🔢</div>答题卡</button>
+      <button class="ab" onclick="examNext()"><div class="ai">›</div>下一题</button>
+    </div>
+  </div>
+
+  <!-- ===== 模拟考试 · 答题卡 ===== -->
+  <div class="view" id="view-exam-sheet">
+    <div class="topbar" style="background:#fff;color:var(--text);">
+      <div class="row">
+        <div class="back" onclick="renderExamQuestion()">‹</div>
+        <div style="font-size:17px;font-weight:600;">答题卡</div>
+      </div>
+    </div>
+    <div class="section">
+      <div class="card">
+        <div class="sheet-grid" id="exam-sheet-grid"></div>
+      </div>
+    </div>
+    <div class="dual">
+      <button class="btn primary" onclick="submitExam()">交卷</button>
+    </div>
+  </div>
+
+  <!-- ===== 模拟考试 · 成绩回顾 ===== -->
+  <div class="view" id="view-exam-result">
+    <div class="topbar">
+      <div class="row">
+        <div style="font-size:17px;font-weight:600;">考试成绩</div>
+      </div>
+    </div>
+    <div class="result-hero">
+      <div class="score" id="exam-score">0</div>
+      <div class="total" id="exam-total">总分 0 分</div>
+      <div><span class="pass" id="exam-pass-badge"></span></div>
+    </div>
+    <div class="result-stats">
+      <div class="s"><div class="n" id="stat-correct">0</div><div class="l">答对</div></div>
+      <div class="s"><div class="n" id="stat-wrong">0</div><div class="l">答错</div></div>
+      <div class="s"><div class="n" id="stat-unanswered">0</div><div class="l">未答</div></div>
+      <div class="s"><div class="n" id="stat-essay">0</div><div class="l">主观题</div></div>
+    </div>
+    <div class="section" id="exam-review-list"></div>
+    <div class="dual">
+      <button class="btn ghost" onclick="goDeck()">返回题库</button>
+      <button class="btn primary" onclick="openExamSetup()">再考一次</button>
     </div>
   </div>
 
@@ -859,6 +992,276 @@ async function restartPractice() {
 function goDeck() { go("view-deck"); }
 function goQuiz() { go("view-quiz"); }
 function goSettings() { go("view-settings"); }
+
+/* ================= 模拟考试（独立判分，不写入平时记录） ================= */
+const EXAM_TYPES = [
+  { key: "single", label: "单选题" },
+  { key: "multi",  label: "多选题" },
+  { key: "judge",  label: "判断题" },
+  { key: "essay",  label: "简答/论述" },
+];
+
+const exam = {
+  pool: [], stock: {}, questions: [], answers: {}, idx: 0,
+  scores: {}, duration: 45, pass: 0, remaining: 0, timerId: null,
+};
+
+/* 进入考试设置页：拉取全部题目并统计各题型库存 */
+async function openExamSetup() {
+  const all = await api(`/api/decks/${state.deckId}/questions?mode=order`);
+  exam.pool = all;
+  const counts = { single: 0, multi: 0, judge: 0, essay: 0 };
+  all.forEach(q => { if (counts[q.type] !== undefined) counts[q.type]++; });
+  exam.stock = counts;
+
+  document.getElementById("exam-type-rows").innerHTML = EXAM_TYPES.map(t => `
+    <div class="setup-row">
+      <div class="t">${t.label}<div class="sub">库存 ${counts[t.key]} 道</div></div>
+      <input type="number" min="0" max="${counts[t.key]}" value="10" data-count="${t.key}" oninput="updateExamSummary()">
+      <input type="number" min="0" step="0.5" value="1" data-score="${t.key}" oninput="updateExamSummary()">
+    </div>`).join("");
+  updateExamSummary();
+  go("view-exam-setup");
+}
+
+/* 实时汇总总题数与总分 */
+function updateExamSummary() {
+  let totalQ = 0, totalS = 0;
+  EXAM_TYPES.forEach(t => {
+    const c = Number(document.querySelector(`[data-count="${t.key}"]`).value) || 0;
+    const s = Number(document.querySelector(`[data-score="${t.key}"]`).value) || 0;
+    totalQ += c; totalS += c * s;
+  });
+  document.getElementById("exam-total-count").textContent = totalQ;
+  document.getElementById("exam-total-score").textContent = fmtNum(totalS);
+}
+
+function toggleExamShuffle() {
+  document.getElementById("exam-shuffle").classList.toggle("on");
+}
+
+/* 开始考试：按题型随机抽题、组卷、启动倒计时 */
+function startExam() {
+  const counts = {}, scores = {};
+  EXAM_TYPES.forEach(t => {
+    counts[t.key] = Math.min(Number(document.querySelector(`[data-count="${t.key}"]`).value) || 0, exam.stock[t.key] || 0);
+    scores[t.key] = Number(document.querySelector(`[data-score="${t.key}"]`).value) || 0;
+  });
+  const totalQ = Object.values(counts).reduce((a, b) => a + b, 0);
+  if (totalQ <= 0) { alert("请至少抽取一道题"); return; }
+
+  exam.scores = scores;
+  exam.duration = Math.max(1, Number(document.getElementById("exam-duration").value) || 45);
+  exam.pass = Number(document.getElementById("exam-pass").value) || 0;
+
+  // 按题型随机抽题
+  const picked = [];
+  EXAM_TYPES.forEach(t => {
+    const pool = exam.pool.filter(q => q.type === t.key);
+    picked.push(...shuffle([...pool]).slice(0, counts[t.key]));
+  });
+  exam.questions = picked;
+  exam.answers = {};
+  exam.idx = 0;
+
+  // 选项乱序（仅打乱展示顺序，判分仍按原标号比对）
+  if (document.getElementById("exam-shuffle").classList.contains("on")) {
+    exam.questions.forEach(q => { q.options = shuffle([...q.options]); });
+  }
+
+  if (exam.timerId) clearInterval(exam.timerId);
+  exam.remaining = exam.duration * 60;
+  exam.timerId = setInterval(examTick, 1000);
+
+  renderExamQuestion();
+  go("view-exam-quiz");
+}
+
+/* 倒计时：到时自动交卷 */
+function examTick() {
+  exam.remaining--;
+  const m = Math.floor(exam.remaining / 60), s = exam.remaining % 60;
+  const el = document.getElementById("exam-timer");
+  el.textContent = `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+  el.classList.toggle("warn", exam.remaining <= 60);
+  if (exam.remaining <= 0) {
+    clearInterval(exam.timerId);
+    alert("时间到，自动交卷");
+    submitExam();
+  }
+}
+
+/* 渲染当前考题 */
+function renderExamQuestion() {
+  const q = exam.questions[exam.idx];
+  document.getElementById("exam-progress").textContent = `${exam.idx + 1} / ${exam.questions.length}`;
+  document.getElementById("exam-content").innerHTML =
+    `<span class="q-type">${TYPE_LABEL[q.type]}</span>` + escapeHtml(q.content);
+
+  const optsBox = document.getElementById("exam-opts");
+  const judgeBox = document.getElementById("exam-judge");
+  const essayBox = document.getElementById("exam-essay-box");
+  judgeBox.style.display = "none"; essayBox.style.display = "none"; optsBox.style.display = "flex";
+
+  if (q.type === "essay") {
+    optsBox.innerHTML = "";
+    essayBox.style.display = "block";
+    return;
+  }
+  if (q.type === "judge") {
+    optsBox.innerHTML = "";
+    judgeBox.style.display = "flex";
+    const cur = exam.answers[q.id];
+    judgeBox.querySelectorAll(".opt").forEach(el => el.classList.toggle("sel", el.dataset.label === cur));
+    return;
+  }
+  optsBox.innerHTML = q.options.map(o => `
+    <div class="opt" data-label="${escapeAttr(o.label)}" onclick="examPickOption('${escapeAttr(o.label)}')">
+      <div class="lab">${escapeHtml(o.label)}</div><div>${escapeHtml(o.text)}</div>
+    </div>`).join("");
+  const cur = exam.answers[q.id] || [];
+  optsBox.querySelectorAll(".opt").forEach(el => {
+    if (cur.includes(el.dataset.label)) el.classList.add("sel");
+  });
+}
+
+/* 单选 / 多选选择 */
+function examPickOption(label) {
+  const q = exam.questions[exam.idx];
+  if (q.type === "multi") {
+    const cur = exam.answers[q.id] || [];
+    const i = cur.indexOf(label);
+    if (i >= 0) cur.splice(i, 1); else cur.push(label);
+    exam.answers[q.id] = cur;
+    document.querySelectorAll("#exam-opts .opt").forEach(el =>
+      el.classList.toggle("sel", cur.includes(el.dataset.label)));
+  } else {
+    exam.answers[q.id] = label;
+    document.querySelectorAll("#exam-opts .opt").forEach(el =>
+      el.classList.toggle("sel", el.dataset.label === label));
+  }
+}
+
+/* 判断题选择 */
+function examPickJudge(label) {
+  const q = exam.questions[exam.idx];
+  exam.answers[q.id] = label;
+  document.querySelectorAll("#exam-judge .opt").forEach(el =>
+    el.classList.toggle("sel", el.dataset.label === label));
+}
+
+function examNext() {
+  if (exam.idx < exam.questions.length - 1) { exam.idx++; renderExamQuestion(); }
+  else goExamSheet();
+}
+function examPrev() {
+  if (exam.idx > 0) { exam.idx--; renderExamQuestion(); }
+}
+function examJump(i) {
+  exam.idx = i; renderExamQuestion(); go("view-exam-quiz");
+}
+
+/* 考试答题卡 */
+function goExamSheet() { renderExamSheet(); go("view-exam-sheet"); }
+function renderExamSheet() {
+  document.getElementById("exam-sheet-grid").innerHTML = exam.questions.map((q, i) => {
+    const a = exam.answers[q.id];
+    const answered = a !== undefined && !(Array.isArray(a) && a.length === 0);
+    const cls = answered ? "ok" : "";
+    return `<div class="cell ${cls} ${i === exam.idx ? "cur" : ""}" onclick="examJump(${i})">${i + 1}</div>`;
+  }).join("");
+}
+
+/* 主观题：考试中可查看参考答案，不计分 */
+function examShowEssay() {
+  const q = exam.questions[exam.idx];
+  alert(q.analysis || q.answer || "（暂无参考答案）");
+}
+
+/* 本地判分：返回是否全对与本题得分 */
+function gradeExam(q, user) {
+  const correct = (q.answer || "").trim();
+  const uRaw = Array.isArray(user) ? user.join("") : (user || "");
+  if (q.type === "multi") {
+    const u = new Set(uRaw.match(/[A-H]/g) || []);
+    const c = new Set(correct.match(/[A-H]/g) || []);
+    const hit = [...u].filter(x => c.has(x)).length;
+    const ratio = c.size ? hit / c.size : 0;
+    const hasWrong = [...u].some(x => !c.has(x));
+    return { full: u.size === c.size && !hasWrong, gained: exam.scores[q.type] * ratio };
+  }
+  const full = uRaw.replace(/\s/g, "") === correct.replace(/\s/g, "");
+  return { full, gained: full ? exam.scores[q.type] : 0 };
+}
+
+/* 交卷：本地判分并渲染成绩与逐题回顾 */
+function submitExam() {
+  if (exam.timerId) clearInterval(exam.timerId);
+  let score = 0, correct = 0, wrong = 0, unanswered = 0, essay = 0;
+  const review = [];
+
+  exam.questions.forEach(q => {
+    const user = exam.answers[q.id];
+    if (q.type === "essay") { essay++; review.push({ q, user, status: "essay" }); return; }
+    if (user === undefined || (Array.isArray(user) && user.length === 0)) {
+      unanswered++; review.push({ q, user, status: "unanswered" }); return;
+    }
+    const res = gradeExam(q, user);
+    if (res.full) correct++; else wrong++;
+    score += res.gained;
+    review.push({ q, user, status: res.full ? "correct" : "wrong" });
+  });
+
+  const totalScore = EXAM_TYPES.reduce((a, t) => {
+    const n = exam.questions.filter(x => x.type === t.key).length;
+    return a + n * exam.scores[t.key];
+  }, 0);
+
+  document.getElementById("exam-score").textContent = fmtNum(score);
+  document.getElementById("exam-total").textContent = `总分 ${fmtNum(totalScore)} 分`;
+  document.getElementById("stat-correct").textContent = correct;
+  document.getElementById("stat-wrong").textContent = wrong;
+  document.getElementById("stat-unanswered").textContent = unanswered;
+  document.getElementById("stat-essay").textContent = essay;
+
+  const badge = document.getElementById("exam-pass-badge");
+  if (exam.pass > 0) {
+    const pass = score >= exam.pass;
+    badge.textContent = pass ? "✅ 及格" : "❌ 未及格";
+    badge.className = "pass " + (pass ? "ok" : "no");
+  } else { badge.textContent = ""; }
+
+  document.getElementById("exam-review-list").innerHTML = review.map((r, i) => reviewItem(r, i)).join("");
+  go("view-exam-result");
+}
+
+/* 单条回顾记录 */
+function reviewItem(r, i) {
+  const q = r.q;
+  const headMap = { correct: ["答对", "var(--green)"], wrong: ["答错", "var(--red)"], unanswered: ["未答", "var(--sub)"], essay: ["主观题", "var(--sub)"] };
+  const [headText, headColor] = headMap[r.status];
+  const userText = Array.isArray(r.user) ? r.user.sort().join("") : (r.user || "未作答");
+  return `<div class="review-item">
+    <div class="head"><span class="q-type" style="background:${headColor}">${headText}</span> 第 ${i + 1} 题 · ${TYPE_LABEL[q.type]}</div>
+    <div style="font-size:16px;line-height:1.7;margin-bottom:8px;">${escapeHtml(q.content)}</div>
+    <div class="muted">你的选择：${escapeHtml(userText)}</div>
+    <div class="muted">正确答案：<b style="color:var(--green)">${escapeHtml(q.answer)}</b></div>
+    ${q.analysis ? `<div class="analysis" style="margin:10px 0 0;"><p>${escapeHtml(q.analysis)}</p></div>` : ""}
+  </div>`;
+}
+
+/* 退出考试（不保存本次作答） */
+function examExit() {
+  if (confirm("确定退出本次考试？本次作答不会保存到练习记录。")) {
+    if (exam.timerId) clearInterval(exam.timerId);
+    goDeck();
+  }
+}
+
+/* 数字格式化：去掉多余的 .0 */
+function fmtNum(n) {
+  return Number(n.toFixed(1)).toString();
+}
 
 /* ================= 初始化：已登录则进首页 ================= */
 bindSwipe();
