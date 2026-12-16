@@ -5,6 +5,7 @@
     cd quiz-app
     python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
 """
+import socket
 import tempfile
 from pathlib import Path
 
@@ -22,10 +23,44 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 
 
 # 启动时初始化数据库与默认密码
+def _lan_ips() -> list[str]:
+    """枚举本机非回环 IPv4 地址，供手机/局域网访问时参考。"""
+    ips: list[str] = []
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ip = info[4][0]
+            if not ip.startswith(("127.", "169.254.")):
+                ips.append(ip)
+    except OSError:
+        pass
+    if not ips:
+        # 兜底：用 UDP 连接拿到出口网卡对应的本机 IP（不会真正发包）
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            s.connect(("8.8.8.8", 80))
+            ips.append(s.getsockname()[0])
+        except OSError:
+            pass
+        finally:
+            s.close()
+    return list(dict.fromkeys(ips))
+
+
+def _print_access_urls(port: int = 8000):
+    """启动后在控制台打印本机与局域网可访问地址。"""
+    print("-" * 42)
+    print("刷题服务已启动：")
+    print(f"  本机访问：  http://127.0.0.1:{port}")
+    for ip in _lan_ips():
+        print(f"  局域网/手机：http://{ip}:{port}")
+    print("-" * 42)
+
+
 @app.on_event("startup")
 def on_startup():
     database.init_db()
     auth.init_default_password()
+    _print_access_urls()
 
 
 # ---------- 数据模型 ----------
