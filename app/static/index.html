@@ -608,6 +608,15 @@ function nextQuestion() {
   }
 }
 
+/* 回到上一题 */
+function prevQuestion() {
+  if (state.idx > 0) {
+    state.idx--;
+    if (state.viewMode === "review") renderReview(); else renderQuestion();
+    go("view-quiz");
+  }
+}
+
 /* 简答/论述：查看参考答案（不自动判分） */
 function showEssayAnswer() {
   const q = state.questions[state.idx];
@@ -790,6 +799,47 @@ function jumpTo(i) {
   go("view-quiz");
 }
 
+/* ================= 左右滑动 / 拖拽 / 键盘翻页 ================= */
+const SWIPE_THRESHOLD = 50;  // 横向位移阈值（px）
+
+/* 根据横向位移判定翻页：左滑(dx<0)下一题，右滑(dx>0)上一题 */
+function handleSwipe(dx, dy) {
+  if (Math.abs(dx) < SWIPE_THRESHOLD) return;          // 位移过小，视为点击，不翻页
+  if (Math.abs(dx) < Math.abs(dy) * 1.2) return;       // 纵向滑动为主，不翻页
+  if (dx < 0) nextQuestion(); else prevQuestion();
+}
+
+function bindSwipe() {
+  const zone = document.getElementById("view-quiz");
+  let sx = 0, sy = 0, dragging = false;
+
+  // 手机触摸：记录起点，松手时判定方向
+  zone.addEventListener("touchstart", e => {
+    const t = e.touches[0]; sx = t.clientX; sy = t.clientY;
+  }, { passive: true });
+  zone.addEventListener("touchend", e => {
+    const t = e.changedTouches[0];
+    handleSwipe(t.clientX - sx, t.clientY - sy);
+  }, { passive: true });
+
+  // 电脑鼠标：按住拖动，松手时判定方向（位移小不影响选项点击）
+  zone.addEventListener("mousedown", e => { sx = e.clientX; sy = e.clientY; dragging = true; });
+  zone.addEventListener("mouseup", e => {
+    if (!dragging) return;
+    dragging = false;
+    handleSwipe(e.clientX - sx, e.clientY - sy);
+  });
+
+  // 键盘左右方向键翻页（仅答题/背题页激活时生效，输入框内不触发）
+  document.addEventListener("keydown", e => {
+    if (!document.getElementById("view-quiz").classList.contains("active")) return;
+    const tag = (document.activeElement && document.activeElement.tagName) || "";
+    if (tag === "INPUT" || tag === "TEXTAREA") return;
+    if (e.key === "ArrowLeft") { e.preventDefault(); prevQuestion(); }
+    else if (e.key === "ArrowRight") { e.preventDefault(); nextQuestion(); }
+  });
+}
+
 async function restartPractice() {
   // 仅顺序/随机练习重置后端作答记录；错题、收藏练习保留原有筛选与标记
   if (state.mode === "order" || state.mode === "random") {
@@ -811,6 +861,7 @@ function goQuiz() { go("view-quiz"); }
 function goSettings() { go("view-settings"); }
 
 /* ================= 初始化：已登录则进首页 ================= */
+bindSwipe();
 (async function init() {
   if (!state.token) { go("view-login"); return; }
   try { await goHome(); } catch (e) { go("view-login"); }
