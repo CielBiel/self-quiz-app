@@ -29,7 +29,7 @@
 ### 2. 进入工程目录（最容易漏的一步）
 
 ```powershell
-cd D:\Doubao\Storage\Python\quiz-app
+cd "D:\Git\Storage\Web development\self-quiz-app"
 ```
 
 进入后用下面命令确认目录里有 `app` 文件夹、`requirements.txt`、`run_local.bat`：
@@ -96,8 +96,8 @@ Get-NetIPAddress -AddressFamily IPv4
 
 | 现象 / 报错 | 原因 | 解决办法 |
 | --- | --- | --- |
-| `Could not open requirements file: [Errno 2] No such file or directory: 'requirements.txt'` | 没进工程目录就装依赖 | 先 `cd D:\Doubao\Storage\Python\quiz-app`，再执行 pip 命令 |
-| `ModuleNotFoundError: No module named 'app'` | 没进工程目录就启动 uvicorn | 先 `cd D:\Doubao\Storage\Python\quiz-app`，再启动 uvicorn |
+| `Could not open requirements file: [Errno 2] No such file or directory: 'requirements.txt'` | 没进工程目录就装依赖 | 先 `cd "D:\Git\Storage\Web development\self-quiz-app"`，再执行 pip 命令 |
+| `ModuleNotFoundError: No module named 'app'` | 没进工程目录就启动 uvicorn | 先 `cd "D:\Git\Storage\Web development\self-quiz-app"`，再启动 uvicorn |
 | 手机浏览器一直转圈 / 连接超时 | 不在同一 Wi-Fi、IP 填错、防火墙拦截或 AP 隔离 | 按第五节顺序排查 |
 | 页面能打开，但提示未登录 / 401 | 还没登录 | 输入密码 `admin123` |
 | 换了网络后手机打不开 | 电脑 IP 变了 | 重新 `ipconfig` 查 IP，手机用新地址访问 |
