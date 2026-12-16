@@ -28,6 +28,7 @@ quiz-app/
 │       └── index.html    # 前端单页
 ├── data/quiz.db         # 数据库文件（运行后生成）
 ├── requirements.txt     # 依赖清单
+├── run_local.bat        # Windows 局域网监听启动脚本
 └── 临时脚本：dry_run.py / check_db.py / import_sample.py / smoke_test.ps1
 ```
 
@@ -42,7 +43,25 @@ quiz-app/
    cd quiz-app
    python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
    ```
-3. 浏览器打开 `http://127.0.0.1:8000`。
+   - Windows 也可直接双击 `run_local.bat`，以局域网监听模式启动。
+3. 电脑浏览器打开 `http://127.0.0.1:8000`。
+
+## 手机局域网测试（安卓）
+
+手机和电脑连**同一个 Wi-Fi**，不用数据线即可真机验证答题、背题、滑动翻题：
+
+1. 双击 `run_local.bat`（或用上一步命令启动），后端监听 `0.0.0.0:8000`。
+2. 查电脑局域网 IP：PowerShell 运行 `Get-NetIPAddress -AddressFamily IPv4`，或 `ipconfig` 看 WLAN 的 IPv4 地址（例如 `10.175.103.117`）。
+3. 手机浏览器打开 `http://<电脑IP>:8000`，用密码 `admin123` 登录即可。
+4. 首次连接若 Windows 弹出网络访问提示，勾选「专用网络」并允许；仍连不上时，检查防火墙是否放行入站 TCP 8000。
+
+注意事项：
+
+- 电脑 IP 由路由器 DHCP 分配，重启电脑或路由后可能变化，变了就重新查 IP。
+- 仅在可信的家庭/宿舍 Wi-Fi 使用，不要在公共开放 Wi-Fi 上暴露该服务。
+- 手机和电脑访问同一个后端，做题记录、错题、收藏互通。
+
+备用：安卓 USB 调试（不依赖 Wi-Fi）。开启 USB 调试后，电脑执行 `adb reverse tcp:8000 tcp:8000`，手机浏览器访问 `http://127.0.0.1:8000`。
 
 ## 默认登录密码
 
