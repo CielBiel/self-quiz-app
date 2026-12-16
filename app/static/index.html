@@ -3,6 +3,9 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+<meta http-equiv="Pragma" content="no-cache">
+<meta http-equiv="Expires" content="0">
 <title>自用刷题工具</title>
 <style>
   /* ===== 主题变量 ===== */
@@ -184,6 +187,7 @@
       </div>
       <button class="btn primary" onclick="doLogin()">登 录</button>
       <div class="err" id="login-err"></div>
+      <p class="muted" style="text-align:center;margin-top:24px;font-size:12px;">v3.1 答题卡修复版</p>
     </div>
   </div>
 
@@ -1036,12 +1040,16 @@ async function goSheet() {
     const sheet = await api(`/api/decks/${state.deckId}/sheet`);
     document.getElementById("sheet-total").textContent = sheet.length;
     const grid = document.getElementById("sheet-grid");
+    if (!grid) throw new Error("答题卡容器缺失");
+    // 本轮作答记录：id 统一转字符串做键，避免数字/字符串键不一致导致匹配不上、格子不上色
+    const resultMap = {};
+    Object.keys(state.sessionResults || {}).forEach(k => { resultMap[String(k)] = state.sessionResults[k]; });
     grid.innerHTML = sheet.map((s, i) => {
       // 颜色只反映本轮作答：本轮答过的上色，其余回白；后端历史记录不在此叠加
-      const res = state.sessionResults[s.id];
+      const res = resultMap[String(s.id)];
       const cls = res === "wrong" ? "err" : res === "correct" ? "ok" : "";
-      return `<div class="cell ${cls} ${i === state.idx ? "cur" : ""}"
-           onclick="jumpTo(${i})">${i + 1}</div>`;
+      return `<div class="cell ${cls} ${s.id === currentQuestionId() ? "cur" : ""}"
+           onclick="jumpToById(${s.id})">${i + 1}</div>`;
     }).join("");
   } catch (e) {
     console.error("答题卡加载失败：", e);
@@ -1050,7 +1058,16 @@ async function goSheet() {
   }
 }
 
-function jumpTo(i) {
+/* 当前题 id（供答题卡高亮当前位置） */
+function currentQuestionId() {
+  const q = state.questions[state.idx];
+  return q ? q.id : null;
+}
+
+/* 按题目 id 定位到当前练习列表中的题目；随机/错题/收藏等子集模式下避免按索引跳错 */
+function jumpToById(qid) {
+  const i = state.questions.findIndex(q => q.id === qid);
+  if (i < 0) { alert("本题不在当前练习列表中"); return; }
   state.idx = i;
   if (state.viewMode === "review") renderReview(); else renderQuestion();
   go("view-quiz");
