@@ -102,6 +102,10 @@
   .seg{display:flex;gap:6px;}
   .seg span{padding:4px 10px;border-radius:8px;font-size:13px;color:var(--sub);cursor:pointer;}
   .seg span.on{background:var(--primary-soft);color:var(--primary);font-weight:600;}
+  .stepper{display:flex;align-items:center;gap:12px;flex-shrink:0;}
+  .stepper button{width:28px;height:28px;border-radius:8px;border:1px solid var(--line);background:#fff;font-size:16px;color:var(--text);cursor:pointer;line-height:1;padding:0;}
+  .stepper .num{min-width:24px;text-align:center;font-weight:600;}
+  .set-row .sub{font-size:12px;color:var(--sub);margin-top:3px;}
 
   /* ===== 题目编辑页 ===== */
   .edit-entry-btn{margin:6px 0 0;background:var(--primary-soft);color:var(--primary);border:none;border-radius:8px;padding:6px 12px;font-size:13px;cursor:pointer;}
@@ -330,6 +334,14 @@
       <div class="set-row">答对自动跳到下一题<div class="switch on" id="sw-autonext"></div></div>
       <div class="set-row">选项乱序<div class="switch on" id="sw-shuffle"></div></div>
       <div class="set-row">答题音效<div class="switch" id="sw-sound"></div></div>
+      <div class="set-row">
+        <div><div>连续做对几次，自动移出错题</div><div class="sub">0 表示答对也不移除</div></div>
+        <div class="stepper">
+          <button onclick="stepWrongStreak(-1)">−</button>
+          <span class="num" id="wrong-streak-num">3</span>
+          <button onclick="stepWrongStreak(1)">＋</button>
+        </div>
+      </div>
     </div>
     <div class="set-group">
       <div class="set-row">主题模式
@@ -462,6 +474,7 @@ const state = {
   correctCount: 0,
   wrongCount: 0,
   picked: [],      // 多选题当前勾选的选项标号
+  wrongStreak: 3,  // 连续答对几次自动移出错题本（0=不移除）
 };
 
 const TYPE_LABEL = { single: "单选", multi: "多选", judge: "判断", essay: "简答" };
@@ -681,6 +694,13 @@ async function submitAnswer(label) {
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ answer: label })
   });
+
+  // 同步最新错题标记与连续答对计数；本题本次被自动移出错题本时，从当前练习列表剔除
+  if (q.record) {
+    q.record.is_wrong = result.is_wrong;
+    q.record.streak = result.streak;
+  }
+  if (result.removed) state.questions.splice(state.idx, 1);
 
   // 渲染判分：正确项标绿，误选项标红（兼容单选/多选/判断）
   const correctSet = (q.answer || "").match(/[A-H对错]/g) || [];
@@ -991,7 +1011,30 @@ async function restartPractice() {
 
 function goDeck() { go("view-deck"); }
 function goQuiz() { go("view-quiz"); }
-function goSettings() { go("view-settings"); }
+
+/* ================= 设置：错题自动移出阈值 ================= */
+/* 从后端拉取设置，回填“连续做对几次移出”控件 */
+async function loadSettings() {
+  try {
+    const s = await api("/api/settings");
+    const n = parseInt(s.wrong_remove_streak, 10);
+    state.wrongStreak = Number.isNaN(n) ? 3 : Math.max(0, Math.min(10, n));
+    document.getElementById("wrong-streak-num").textContent = state.wrongStreak;
+  } catch (e) { /* 拉取失败时保持默认 3 */ }
+}
+
+/* 步进调整阈值：0 表示不移除，上限 10，改动后立即存到后端 */
+function stepWrongStreak(delta) {
+  const n = Math.max(0, Math.min(10, state.wrongStreak + delta));
+  state.wrongStreak = n;
+  document.getElementById("wrong-streak-num").textContent = n;
+  api("/api/settings", {
+    method: "PUT", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ key: "wrong_remove_streak", value: String(n) })
+  });
+}
+
+function goSettings() { loadSettings(); go("view-settings"); }
 
 /* ================= 模拟考试（独立判分，不写入平时记录） ================= */
 const EXAM_TYPES = [

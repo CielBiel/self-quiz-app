@@ -76,7 +76,8 @@ def init_db() -> None:
             question_id   INTEGER NOT NULL UNIQUE REFERENCES questions(id) ON DELETE CASCADE,
             times         INTEGER DEFAULT 0,       -- 累计作答次数
             correct_times INTEGER DEFAULT 0,       -- 累计答对次数
-            last_result   TEXT,                    -- 最近一次结果 correct / wrong
+            streak        INTEGER DEFAULT 0,       -- 当前连续答对次数（答错清零，达到设置次数后自动移出错题本）
+            last_result   TEXT,                    -- 最近一次结果 correct / wrong / none
             is_wrong      INTEGER DEFAULT 0,       -- 是否在错题本 0/1
             is_favorite   INTEGER DEFAULT 0,        -- 是否收藏 0/1
             updated_at    TEXT
@@ -92,6 +93,16 @@ def init_db() -> None:
             value TEXT
         )
         """
+    )
+
+    # ---- 旧库兼容迁移：老库 records 表没有 streak 列时补齐 ----
+    columns = {row["name"] for row in cur.execute("PRAGMA table_info(records)").fetchall()}
+    if "streak" not in columns:
+        cur.execute("ALTER TABLE records ADD COLUMN streak INTEGER NOT NULL DEFAULT 0")
+
+    # ---- 错题自动移出阈值的默认设置（仅在未设置过时写入，0 表示不移除）----
+    cur.execute(
+        "INSERT OR IGNORE INTO settings(key, value) VALUES('wrong_remove_streak', '3')"
     )
 
     conn.commit()

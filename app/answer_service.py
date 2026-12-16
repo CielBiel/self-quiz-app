@@ -28,9 +28,24 @@ def grade(qtype: str, user_answer: str, correct_answer: str):
     return user.replace(" ", "") == correct.replace(" ", "")
 
 
+def _wrong_remove_threshold(conn) -> int:
+    """
+    读取“连续答对几次后自动移出错题本”的阈值。
+    存 settings 表键 wrong_remove_streak；0 表示答对也不移除。非法值回退默认 3，钳制在 0~10。
+    """
+    row = conn.execute("SELECT value FROM settings WHERE key='wrong_remove_streak'").fetchone()
+    raw = row["value"] if row else "3"
+    try:
+        n = int(str(raw).strip())
+    except (TypeError, ValueError):
+        return 3
+    return max(0, min(10, n))
+
+
 def record_answer(question_id: int, user_answer: str) -> dict:
     """
     提交一次作答，写入/更新记录。
+    错题规则：答错自动进错题本；在任意练习中连续答对达到阈值后自动移出，中途答错一次连续计数清零。
     :return: 判分结果与最新统计
     """
     conn = database.get_conn()
@@ -45,28 +60,50 @@ def record_answer(question_id: int, user_answer: str) -> dict:
     row = conn.execute("SELECT * FROM records WHERE question_id=?", (question_id,)).fetchone()
     times = (row["times"] if row else 0) + 1
     correct_times = (row["correct_times"] if row else 0)
-    last_result = "correct" if correct else "wrong" if correct is not None else "none"
+    streak_old = row["streak"] if row else 0
+    is_wrong_old = row["is_wrong"] if row else 0
+
+    threshold = _wrong_remove_threshold(conn)
+    removed = False  # 本次作答是否把该题移出错题本
 
     if correct is True:
+        # 答对：连续答对次数 +1，累计答对次数 +1
+        streak = streak_old + 1
         correct_times += 1
+        if is_wrong_old == 1 and threshold > 0 and streak >= threshold:
+            # 达到阈值：自动移出错题本
+            is_wrong = 0
+            removed = True
+        else:
+            is_wrong = is_wrong_old
+        last_result = "correct"
+    elif correct is False:
+        # 答错：连续计数清零，重新进/留在错题本
+        streak = 0
+        is_wrong = 1
+        last_result = "wrong"
+    else:
+        # 主观题不判分：连续计数、错题标记均保持不变
+        streak = streak_old
+        is_wrong = is_wrong_old
+        last_result = "none"
 
-    # 答错自动进错题本；答对若已在错题本，暂保留（连续做对移出由设置控制）
-    is_wrong = 1 if correct is False else (row["is_wrong"] if row else 0)
     is_favorite = row["is_favorite"] if row else 0
 
     conn.execute(
         """
-        INSERT INTO records (question_id, times, correct_times, last_result, is_wrong, is_favorite, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, datetime('now','localtime'))
+        INSERT INTO records (question_id, times, correct_times, streak, last_result, is_wrong, is_favorite, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now','localtime'))
         ON CONFLICT(question_id) DO UPDATE SET
             times=excluded.times,
             correct_times=excluded.correct_times,
+            streak=excluded.streak,
             last_result=excluded.last_result,
             is_wrong=excluded.is_wrong,
             is_favorite=excluded.is_favorite,
             updated_at=excluded.updated_at
         """,
-        (question_id, times, correct_times, last_result, is_wrong, is_favorite),
+        (question_id, times, correct_times, streak, last_result, is_wrong, is_favorite),
     )
     conn.commit()
     conn.close()
@@ -77,6 +114,9 @@ def record_answer(question_id: int, user_answer: str) -> dict:
         "times": times,
         "correct_times": correct_times,
         "accuracy": accuracy,
+        "streak": streak,
+        "is_wrong": is_wrong,
+        "removed": removed,
     }
 
 
@@ -92,6 +132,7 @@ def reset_deck_records(deck_id: int) -> dict:
         UPDATE records
         SET times = 0,
             correct_times = 0,
+            streak = 0,
             last_result = NULL,
             is_wrong = 0
         WHERE question_id IN (SELECT id FROM questions WHERE deck_id = ?)

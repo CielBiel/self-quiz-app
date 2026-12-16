@@ -137,6 +137,7 @@ def _load_question(q) -> dict:
         "record": {
             "times": _num("times"),
             "correct_times": _num("correct_times"),
+            "streak": _num("streak"),
             "last_result": q["last_result"] if "last_result" in q.keys() else None,
             "is_wrong": _num("is_wrong"),
             "is_favorite": _num("is_favorite"),
@@ -151,7 +152,7 @@ def list_questions(deck_id: int, mode: str = "order"):
     mode: order 顺序 / wrong 错题 / favorite 收藏
     """
     sql = """
-        SELECT q.*, r.times, r.correct_times, r.last_result, r.is_wrong, r.is_favorite
+        SELECT q.*, r.times, r.correct_times, r.streak, r.last_result, r.is_wrong, r.is_favorite
         FROM questions q LEFT JOIN records r ON r.question_id = q.id
         WHERE q.deck_id = ?
     """
