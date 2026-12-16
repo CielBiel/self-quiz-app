@@ -35,6 +35,7 @@ quiz-app/
 ├── data/quiz.db         # 数据库文件（运行后生成，不进仓库）
 ├── requirements.txt     # 依赖清单
 ├── run_local.bat        # Windows 局域网监听启动脚本
+├── MOBILE_GUIDE.md      # 手机连接测试详细教程（命令行步骤 + 报错对照 + 排查）
 └── import_sample.py     # 命令行导入题库样例脚本
 ```
 
@@ -62,7 +63,7 @@ quiz-app/
 
 ## 手机测试（普通 Wi-Fi / 手机热点）
 
-手机和电脑处于**同一局域网**即可真机验证答题、背题、滑动翻题。
+手机和电脑处于**同一局域网**即可真机验证答题、背题、滑动翻题。完整命令行步骤、报错对照与排查顺序见 [MOBILE_GUIDE.md](MOBILE_GUIDE.md)。
 
 ### 方式一：连同一个普通 Wi-Fi
 
