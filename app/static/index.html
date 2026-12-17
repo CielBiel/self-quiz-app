@@ -43,10 +43,17 @@
   .err{color:var(--red);font-size:13px;min-height:18px;margin-top:10px;}
 
   /* ===== 题库列表 ===== */
-  .qb-card{background:var(--card);border-radius:var(--radius);padding:16px;display:flex;align-items:center;gap:12px;margin-bottom:12px;cursor:pointer;}
+  .qb-card{position:relative;background:var(--card);border-radius:var(--radius);padding:16px;display:flex;align-items:center;gap:12px;margin-bottom:12px;cursor:pointer;}
   .qb-card .pic{width:44px;height:44px;border-radius:12px;background:var(--primary-soft);display:flex;align-items:center;justify-content:center;font-size:20px;}
-  .qb-card .meta{flex:1;}
+  .qb-card .meta{flex:1;min-width:0;}
   .qb-card .meta .t{font-size:15px;font-weight:600;margin-bottom:4px;}
+  /* 长按进入编辑/拖拽态 */
+  .qb-card.editing{background:#f6f8fc;}
+  .qb-card.dragging{box-shadow:0 8px 24px rgba(30,64,175,.20);opacity:.96;transform:scale(1.02);z-index:5;}
+  .deck-del{position:absolute;top:10px;right:10px;width:24px;height:24px;border-radius:50%;background:#fee2e2;color:#dc2626;border:none;font-size:13px;line-height:1;display:none;align-items:center;justify-content:center;cursor:pointer;}
+  .qb-card.editing .deck-del{display:flex;}
+  /* 拖拽时列表内卡片避免误触滚动 */
+  #deck-list.dragging{touch-action:none;}
   .tag{display:inline-block;background:#fef3c7;color:#b45309;font-size:11px;border-radius:6px;padding:1px 6px;margin-right:6px;}
 
   /* ===== 题库详情宫格 ===== */
@@ -745,18 +752,126 @@ async function doLogin() {
 }
 
 /* ================= 题库列表 ================= */
+let deckEditMode = false;   // 是否处于长按拖拽编辑态
+let dragState = null;       // 当前拖拽状态 {card, startX, startY, moved, timer}
+
 async function goHome() {
   go("view-home");
   const decks = await api("/api/decks");
   const box = document.getElementById("deck-list");
+  box.classList.remove("dragging");
+  deckEditMode = false;
   box.innerHTML = decks.map(d => `
-    <div class="qb-card" onclick="openDeck(${d.id}, '${d.name}')">
+    <div class="qb-card" data-id="${d.id}" data-name="${escapeHtml(d.name)}">
       <div class="pic">📘</div>
       <div class="meta">
-        <div class="t">${d.name}</div>
-        <div class="muted">${d.question_count} 题 · ${d.source || ""}</div>
+        <div class="t">${escapeHtml(d.name)}</div>
+        <div class="muted">${d.question_count} 题 · ${escapeHtml(d.source || "")}</div>
       </div>
+      <button class="deck-del" data-del="${d.id}" title="删除题库">✕</button>
     </div>`).join("");
+  bindDeckList();
+}
+
+function deckCardOf(el) {
+  return el && el.closest ? el.closest(".qb-card") : null;
+}
+
+function bindDeckList() {
+  const box = document.getElementById("deck-list");
+  if (!box) return;
+
+  const onStart = (e) => {
+    const card = deckCardOf(e.target);
+    if (!card) return;
+    const t = e.touches ? e.touches[0] : e;
+    dragState = { card, startX: t.clientX, startY: t.clientY, moved: false, timer: null };
+    // 长按约 400ms 进入编辑拖拽态
+    dragState.timer = setTimeout(() => {
+      dragState.moved = true;
+      deckEditMode = true;
+      box.classList.add("dragging");
+      box.querySelectorAll(".qb-card").forEach(c => c.classList.add("editing"));
+      card.classList.add("dragging");
+      if (navigator.vibrate) navigator.vibrate(15);
+    }, 400);
+  };
+
+  const onMove = (e) => {
+    if (!dragState || !dragState.card) return;
+    const t = e.touches ? e.touches[0] : e;
+    const dx = t.clientX - dragState.startX;
+    const dy = t.clientY - dragState.startY;
+    if (!dragState.moved) {
+      // 短距离移动视为滚动，取消长按；超过阈值不进入拖拽
+      if (Math.abs(dx) + Math.abs(dy) > 10) clearTimeout(dragState.timer);
+      return;
+    }
+    e.preventDefault();  // 拖拽中阻止页面纵向滚动
+    // 纵向落点：插到目标卡片中线之前
+    const siblings = [...box.children].filter(c => c !== dragState.card);
+    let before = null;
+    for (const s of siblings) {
+      const r = s.getBoundingClientRect();
+      if (t.clientY < r.top + r.height / 2) { before = s; break; }
+    }
+    if (before) box.insertBefore(dragState.card, before);
+    else box.appendChild(dragState.card);
+  };
+
+  const onEnd = () => {
+    if (!dragState) return;
+    clearTimeout(dragState.timer);
+    const wasDragging = dragState.moved;
+    dragState.card && dragState.card.classList.remove("dragging");
+    dragState = null;
+    if (wasDragging) saveDeckOrder();  // 落位后保存当前顺序
+  };
+
+  box.addEventListener("touchstart", onStart, { passive: true });
+  box.addEventListener("touchmove", onMove, { passive: false });
+  box.addEventListener("touchend", onEnd, { passive: true });
+  box.addEventListener("touchcancel", onEnd, { passive: true });
+
+  // 点击：编辑态点删除按钮删除；点空白退出编辑；否则进入练习（拖拽本次不触发进入）
+  box.onclick = (e) => {
+    const delBtn = e.target.closest("[data-del]");
+    const card = deckCardOf(e.target);
+    if (delBtn) {
+      e.stopPropagation();
+      deleteDeck(parseInt(delBtn.dataset.del, 10));
+      return;
+    }
+    if (!card) { exitEdit(); return; }
+    if (dragState && dragState.moved) return;
+    openDeck(card.dataset.id, card.dataset.name);
+  };
+}
+
+function exitEdit() {
+  deckEditMode = false;
+  const box = document.getElementById("deck-list");
+  if (!box) return;
+  box.classList.remove("dragging");
+  box.querySelectorAll(".qb-card").forEach(c => c.classList.remove("editing"));
+}
+
+async function saveDeckOrder() {
+  const box = document.getElementById("deck-list");
+  const order = [...box.querySelectorAll(".qb-card")].map(c => parseInt(c.dataset.id, 10));
+  try {
+    await api("/api/decks/order", { method: "PUT", body: JSON.stringify({ order }) });
+  } catch (err) { alert("保存排序失败：" + err.message); }
+}
+
+async function deleteDeck(deckId) {
+  const card = document.querySelector(`.qb-card[data-id="${deckId}"]`);
+  const name = card ? card.dataset.name : "该题库";
+  if (!confirm(`确定删除整套题库《${name}》吗？\n其下所有题目、错题与收藏记录将一并删除，不可恢复。`)) return;
+  try {
+    await api(`/api/decks/${deckId}`, { method: "DELETE" });
+    await goHome();
+  } catch (err) { alert("删除失败：" + err.message); }
 }
 
 async function openDeck(id, name) {

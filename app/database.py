@@ -33,6 +33,7 @@ def init_db() -> None:
             id         INTEGER PRIMARY KEY AUTOINCREMENT,
             name       TEXT NOT NULL,                 -- 题库名称
             source     TEXT,                        -- 来源文件名
+            sort_order INTEGER DEFAULT 0,           -- 自定义排序序号，越小越靠前
             created_at TEXT DEFAULT (datetime('now','localtime')),
             updated_at TEXT DEFAULT (datetime('now','localtime'))
         )
@@ -99,6 +100,11 @@ def init_db() -> None:
     columns = {row["name"] for row in cur.execute("PRAGMA table_info(records)").fetchall()}
     if "streak" not in columns:
         cur.execute("ALTER TABLE records ADD COLUMN streak INTEGER NOT NULL DEFAULT 0")
+
+    # ---- 旧库兼容迁移：老库 decks 表没有 sort_order 列时补齐 ----
+    deck_cols = {row["name"] for row in cur.execute("PRAGMA table_info(decks)").fetchall()}
+    if "sort_order" not in deck_cols:
+        cur.execute("ALTER TABLE decks ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0")
 
     # ---- 错题自动移出阈值的默认设置（仅在未设置过时写入，0 表示不移除）----
     cur.execute(

@@ -80,6 +80,10 @@ class DeckCreateBody(BaseModel):
     name: str
 
 
+class DeckOrderBody(BaseModel):
+    order: list[int]
+
+
 class OptionIn(BaseModel):
     label: str
     text: str
@@ -113,9 +117,9 @@ def list_decks():
     conn = database.get_conn()
     rows = conn.execute(
         """
-        SELECT d.id, d.name, d.source, d.updated_at,
+        SELECT d.id, d.name, d.source, d.sort_order, d.updated_at,
                (SELECT COUNT(*) FROM questions q WHERE q.deck_id = d.id) AS question_count
-        FROM decks d ORDER BY d.updated_at DESC
+        FROM decks d ORDER BY d.sort_order ASC, d.updated_at DESC
         """
     ).fetchall()
     conn.close()
@@ -134,6 +138,33 @@ def create_deck(body: DeckCreateBody):
     conn.commit()
     conn.close()
     return {"id": deck_id, "name": name}
+
+
+@app.put("/api/decks/order", dependencies=[Depends(auth.require_auth)])
+def save_deck_order(body: DeckOrderBody):
+    """保存题库自定义拖拽顺序：按传入 id 数组顺序写入 sort_order（越小越靠前）。"""
+    conn = database.get_conn()
+    valid = {r["id"] for r in conn.execute("SELECT id FROM decks").fetchall()}
+    for idx, deck_id in enumerate(body.order):
+        if deck_id in valid:
+            conn.execute("UPDATE decks SET sort_order=? WHERE id=?", (idx, deck_id))
+    conn.commit()
+    conn.close()
+    return {"ok": True}
+
+
+@app.delete("/api/decks/{deck_id}", dependencies=[Depends(auth.require_auth)])
+def delete_deck(deck_id: int):
+    """删除整套题库：题目、选项、作答记录由外键级联删除，不可恢复。"""
+    conn = database.get_conn()
+    deck = conn.execute("SELECT id FROM decks WHERE id=?", (deck_id,)).fetchone()
+    if not deck:
+        conn.close()
+        raise HTTPException(status_code=404, detail="题库不存在")
+    conn.execute("DELETE FROM decks WHERE id=?", (deck_id,))
+    conn.commit()
+    conn.close()
+    return {"ok": True}
 
 
 def _load_question(q) -> dict:
