@@ -2,9 +2,9 @@
 name = "self-quiz-worker"
 version = "0.1.0"
 requires-python = ">=3.13"
-dependencies = [
-    "fastapi",
-]
+# 云端 Worker 运行时不依赖第三方 Python 包，仅使用 workers SDK 与标准库，
+# 避免 Pyodide 运行时缺少第三方模块而报 ModuleNotFoundError。
+dependencies = []
 
 [dependency-groups]
 dev = [
