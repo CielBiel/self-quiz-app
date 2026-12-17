@@ -54,6 +54,12 @@
   .qb-card.editing .deck-del{display:flex;}
   /* 拖拽时列表内卡片避免误触滚动 */
   #deck-list.dragging{touch-action:none;}
+  /* 编辑态底部固定完成工具条 */
+  .deck-edit-bar{position:fixed;left:0;right:0;bottom:0;z-index:20;display:none;align-items:center;justify-content:flex-end;gap:10px;padding:12px 16px calc(12px + env(safe-area-inset-bottom));background:#fff;border-top:1px solid var(--line);box-shadow:0 -4px 16px rgba(15,23,42,.08);}
+  .deck-edit-bar.show{display:flex;}
+  .deck-edit-bar .done-btn{height:44px;padding:0 30px;border:none;border-radius:12px;background:var(--primary);color:#fff;font-size:16px;font-weight:600;cursor:pointer;}
+  /* 编辑态给列表底部留白，避免被固定工具条遮挡 */
+  #deck-list.edit-mode{padding-bottom:88px;}
   .tag{display:inline-block;background:#fef3c7;color:#b45309;font-size:11px;border-radius:6px;padding:1px 6px;margin-right:6px;}
 
   /* ===== 题库详情宫格 ===== */
@@ -250,6 +256,10 @@
       </div>
       <h3 style="font-size:17px;margin-bottom:12px;">我的学习空间</h3>
       <div id="deck-list"></div>
+    </div>
+    <!-- 编辑态底部完成工具条：默认隐藏，长按进入编辑态后显示 -->
+    <div id="deck-edit-bar" class="deck-edit-bar">
+      <button id="deck-done-btn" class="done-btn" type="button">完成</button>
     </div>
   </div>
 
@@ -770,12 +780,9 @@ async function doLogin() {
 let deckEditMode = false;   // 是否处于长按拖拽编辑态
 let dragState = null;       // 当前拖拽状态 {card, startX, startY, moved, timer}
 
-async function goHome() {
-  go("view-home");
-  const decks = await api("/api/decks");
+// 渲染题库列表卡片（goHome 与删除后刷新复用）
+function renderDeckList(decks) {
   const box = document.getElementById("deck-list");
-  box.classList.remove("dragging");
-  deckEditMode = false;
   box.innerHTML = decks.map(d => `
     <div class="qb-card" data-id="${d.id}" data-name="${escapeHtml(d.name)}">
       <div class="pic">📘</div>
@@ -785,6 +792,37 @@ async function goHome() {
       </div>
       <button class="deck-del" data-del="${d.id}" title="删除题库">✕</button>
     </div>`).join("");
+}
+
+function showEditBar() {
+  const bar = document.getElementById("deck-edit-bar");
+  if (bar) bar.classList.add("show");
+}
+
+function hideEditBar() {
+  const bar = document.getElementById("deck-edit-bar");
+  if (bar) bar.classList.remove("show");
+}
+
+async function goHome() {
+  go("view-home");
+  const decks = await api("/api/decks");
+  const box = document.getElementById("deck-list");
+  box.classList.remove("dragging", "edit-mode");
+  deckEditMode = false;
+  renderDeckList(decks);
+  hideEditBar();
+  bindDeckList();
+}
+
+// 删除后留在编辑态：重新拉取列表并恢复编辑样式，便于继续整理
+async function refreshDecksInEdit() {
+  const decks = await api("/api/decks");
+  renderDeckList(decks);
+  const box = document.getElementById("deck-list");
+  box.classList.add("dragging", "edit-mode");
+  box.querySelectorAll(".qb-card").forEach(c => c.classList.add("editing"));
+  showEditBar();
   bindDeckList();
 }
 
@@ -805,9 +843,10 @@ function bindDeckList() {
     dragState.timer = setTimeout(() => {
       dragState.moved = true;
       deckEditMode = true;
-      box.classList.add("dragging");
+      box.classList.add("dragging", "edit-mode");
       box.querySelectorAll(".qb-card").forEach(c => c.classList.add("editing"));
       card.classList.add("dragging");
+      showEditBar();
       if (navigator.vibrate) navigator.vibrate(15);
     }, 400);
   };
@@ -857,6 +896,7 @@ function bindDeckList() {
       deleteDeck(parseInt(delBtn.dataset.del, 10));
       return;
     }
+    if (deckEditMode) return;  // 编辑态点卡片不跳转练习，只能拖拽或删除
     if (!card) { exitEdit(); return; }
     if (dragState && dragState.moved) return;
     openDeck(card.dataset.id, card.dataset.name);
@@ -867,8 +907,9 @@ function exitEdit() {
   deckEditMode = false;
   const box = document.getElementById("deck-list");
   if (!box) return;
-  box.classList.remove("dragging");
+  box.classList.remove("dragging", "edit-mode");
   box.querySelectorAll(".qb-card").forEach(c => c.classList.remove("editing"));
+  hideEditBar();
 }
 
 async function saveDeckOrder() {
@@ -885,7 +926,7 @@ async function deleteDeck(deckId) {
   if (!confirm(`确定删除整套题库《${name}》吗？\n其下所有题目、错题与收藏记录将一并删除，不可恢复。`)) return;
   try {
     await api(`/api/decks/${deckId}`, { method: "DELETE" });
-    await goHome();
+    await refreshDecksInEdit();  // 删除后留在编辑态，可继续拖拽/删除
   } catch (err) { alert("删除失败：" + err.message); }
 }
 
@@ -2119,6 +2160,8 @@ function fmtNum(n) {
 /* ================= 初始化：已登录则进首页 ================= */
 bindSwipe();
 (async function init() {
+  const doneBtn = document.getElementById("deck-done-btn");
+  if (doneBtn) doneBtn.addEventListener("click", () => exitEdit());
   if (!state.token) { go("view-login"); return; }
   try { await goHome(); } catch (e) { go("view-login"); }
 })();
