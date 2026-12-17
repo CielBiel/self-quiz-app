@@ -98,6 +98,15 @@
   .ab.correct .ai{color:var(--green);}
   .ab.wrong .ai{color:var(--red);}
 
+  /* ===== 左右跟手滑动切题（iOS 风格） ===== */
+  .swipe-stage{overflow:hidden;position:relative;}
+  .swipe-card{will-change:transform;touch-action:pan-y;}
+  .swipe-card.animating{transition:transform .28s cubic-bezier(.22,.61,.36,1);}
+  @keyframes swipeInRight{from{transform:translateX(55%);opacity:.35;}to{transform:translateX(0);opacity:1;}}
+  @keyframes swipeInLeft{from{transform:translateX(-55%);opacity:.35;}to{transform:translateX(0);opacity:1;}}
+  .swipe-card.in-right{animation:swipeInRight .28s cubic-bezier(.22,.61,.36,1);}
+  .swipe-card.in-left{animation:swipeInLeft .28s cubic-bezier(.22,.61,.36,1);}
+
   /* ===== 答题卡 ===== */
   .sheet-grid{display:grid;grid-template-columns:repeat(5,1fr);gap:14px;padding:8px 4px;}
   .cell{aspect-ratio:1;border-radius:50%;background:#fff;color:var(--sub);border:1.5px solid var(--line);display:flex;align-items:center;justify-content:center;font-weight:600;cursor:pointer;}
@@ -269,6 +278,8 @@
       </div>
     </div>
 
+    <div class="swipe-stage" id="quiz-stage">
+    <div class="swipe-card" id="quiz-card">
     <div class="question">
       <div id="q-content"></div>
       <button class="edit-entry-btn" onclick="openEdit()" title="编辑本题">✏️ 编辑</button>
@@ -310,6 +321,8 @@
     <div class="section" id="next-box" style="display:none;">
       <button class="btn primary" onclick="nextQuestion()">下一题</button>
     </div>
+    </div><!-- /swipe-card -->
+    </div><!-- /swipe-stage -->
 
     <div class="action-bar">
       <button class="ab" id="ab-fav" onclick="toggleFav()"><div class="ai">☆</div>收藏</button>
@@ -572,6 +585,8 @@
         <div class="exam-timer" id="exam-timer">45:00</div>
       </div>
     </div>
+    <div class="swipe-stage" id="exam-stage">
+    <div class="swipe-card" id="exam-card">
     <div class="question" id="exam-content"></div>
     <div class="opts" id="exam-opts"></div>
     <div class="opts" id="exam-judge" style="display:none;">
@@ -581,6 +596,8 @@
     <div class="section" id="exam-essay-box" style="display:none;">
       <button class="btn ghost" onclick="examShowEssay()">查看参考答案</button>
     </div>
+    </div><!-- /swipe-card -->
+    </div><!-- /swipe-stage -->
 
     <div class="action-bar">
       <button class="ab" onclick="examPrev()"><div class="ai">‹</div>上一题</button>
@@ -1225,44 +1242,115 @@ function jumpToById(qid) {
   go("view-quiz");
 }
 
-/* ================= 左右滑动 / 拖拽 / 键盘翻页 ================= */
-const SWIPE_THRESHOLD = 50;  // 横向位移阈值（px）
+/* ================= 左右跟手滑动切题（iOS 风格） ================= */
+const SWIPE_THRESHOLD = 60;   // 触发翻页的横向位移阈值（px）
+const SWIPE_BACKDROP = 0.4;   // 首尾越界时的橡皮筋阻尼系数
 
-/* 根据横向位移判定翻页：左滑(dx<0)下一题，右滑(dx>0)上一题 */
-function handleSwipe(dx, dy) {
-  if (Math.abs(dx) < SWIPE_THRESHOLD) return;          // 位移过小，视为点击，不翻页
-  if (Math.abs(dx) < Math.abs(dy) * 1.2) return;       // 纵向滑动为主，不翻页
-  if (dx < 0) nextQuestion(); else prevQuestion();
+/*
+ * 给一个题目容器绑定跟手拖拽。
+ * opts: { canPrev, canNext, onPrev, onNext }
+ * 左滑(dx<0)→下一题，右滑(dx>0)→上一题；首尾方向橡皮筋回弹，未作答也可直接滑走。
+ */
+function attachSwipe(stageId, cardId, opts) {
+  const stage = document.getElementById(stageId);
+  const card = document.getElementById(cardId);
+  if (!stage || !card) return;
+
+  let sx = 0, sy = 0, dx = 0, dy = 0;
+  let tracking = false;   // 本次是否已判定为横向手势
+  let vertical = false;    // 纵向滚动手势，让位给页面滚动
+  let mouseDown = false;
+
+  function clearCard() {
+    card.classList.remove("in-right", "in-left", "animating");
+    card.style.transform = "";
+  }
+
+  function start(x, y) {
+    sx = x; sy = y; dx = 0; dy = 0;
+    tracking = false; vertical = false;
+    card.classList.remove("in-right", "in-left");
+  }
+
+  function move(x, y) {
+    dx = x - sx; dy = y - sy;
+    // 尚未判定方向：纵向占优则不接管，避免干扰题目上下滚动
+    if (!tracking) {
+      if (Math.abs(dy) > Math.abs(dx) * 1.2 && Math.abs(dy) > 10) { vertical = true; return; }
+      if (Math.abs(dx) <= 10) return;
+      tracking = true;
+    }
+    if (vertical) return;
+
+    // 边界橡皮筋：越界方向按阻尼缩水，松手回弹
+    let translateX = dx;
+    if (dx < 0 && !opts.canNext()) translateX = dx * SWIPE_BACKDROP;
+    else if (dx > 0 && !opts.canPrev()) translateX = dx * SWIPE_BACKDROP;
+
+    card.classList.remove("animating");
+    card.style.transform = `translate3d(${translateX}px,0,0)`;
+  }
+
+  function end() {
+    if (!tracking || vertical) { clearCard(); return; }
+    card.classList.add("animating");
+
+    if (dx < -SWIPE_THRESHOLD && opts.canNext()) {
+      opts.onNext();
+      card.classList.add("in-right");   // 新题从右侧滑入
+    } else if (dx > SWIPE_THRESHOLD && opts.canPrev()) {
+      opts.onPrev();
+      card.classList.add("in-left");     // 新题从左侧滑入
+    } else {
+      // 未达阈值：回弹到原位
+      card.style.transform = "translate3d(0,0,0)";
+    }
+    // 动画结束后清理内联位移，避免残留影响下次拖拽
+    setTimeout(clearCard, 300);
+  }
+
+  // 手机触摸：确认横向手势后阻断默认行为，避免页面横向滚动与误触选项
+  stage.addEventListener("touchstart", e => { const t = e.touches[0]; start(t.clientX, t.clientY); }, { passive: true });
+  stage.addEventListener("touchmove", e => {
+    const t = e.touches[0];
+    move(t.clientX, t.clientY);
+    if (tracking && !vertical) e.preventDefault();
+  }, { passive: false });
+  stage.addEventListener("touchend", end, { passive: true });
+  stage.addEventListener("touchcancel", end, { passive: true });
+
+  // 电脑鼠标：按住拖动，位移小不影响选项点击
+  stage.addEventListener("mousedown", e => { mouseDown = true; start(e.clientX, e.clientY); });
+  stage.addEventListener("mousemove", e => { if (mouseDown) move(e.clientX, e.clientY); });
+  stage.addEventListener("mouseup", () => { if (mouseDown) { mouseDown = false; end(); } });
+  stage.addEventListener("mouseleave", () => { if (mouseDown) { mouseDown = false; end(); } });
 }
 
 function bindSwipe() {
-  const zone = document.getElementById("view-quiz");
-  let sx = 0, sy = 0, dragging = false;
-
-  // 手机触摸：记录起点，松手时判定方向
-  zone.addEventListener("touchstart", e => {
-    const t = e.touches[0]; sx = t.clientX; sy = t.clientY;
-  }, { passive: true });
-  zone.addEventListener("touchend", e => {
-    const t = e.changedTouches[0];
-    handleSwipe(t.clientX - sx, t.clientY - sy);
-  }, { passive: true });
-
-  // 电脑鼠标：按住拖动，松手时判定方向（位移小不影响选项点击）
-  zone.addEventListener("mousedown", e => { sx = e.clientX; sy = e.clientY; dragging = true; });
-  zone.addEventListener("mouseup", e => {
-    if (!dragging) return;
-    dragging = false;
-    handleSwipe(e.clientX - sx, e.clientY - sy);
+  // 普通练习（顺序/随机/错题/收藏）与背题模式
+  attachSwipe("quiz-stage", "quiz-card", {
+    canPrev: () => state.idx > 0,
+    canNext: () => state.idx < state.questions.length - 1,
+    onPrev: prevQuestion,
+    onNext: nextQuestion,
+  });
+  // 模拟考试
+  attachSwipe("exam-stage", "exam-card", {
+    canPrev: () => exam.idx > 0,
+    canNext: () => exam.idx < exam.questions.length - 1,
+    onPrev: examPrev,
+    onNext: examNext,
   });
 
-  // 键盘左右方向键翻页（仅答题/背题页激活时生效，输入框内不触发）
+  // 键盘左右方向键翻页（练习页 / 考试页激活时生效，输入框内不触发）
   document.addEventListener("keydown", e => {
-    if (!document.getElementById("view-quiz").classList.contains("active")) return;
+    const inQuiz = document.getElementById("view-quiz").classList.contains("active");
+    const inExam = document.getElementById("view-exam-quiz").classList.contains("active");
+    if (!inQuiz && !inExam) return;
     const tag = (document.activeElement && document.activeElement.tagName) || "";
     if (tag === "INPUT" || tag === "TEXTAREA") return;
-    if (e.key === "ArrowLeft") { e.preventDefault(); prevQuestion(); }
-    else if (e.key === "ArrowRight") { e.preventDefault(); nextQuestion(); }
+    if (e.key === "ArrowLeft") { e.preventDefault(); inExam ? examPrev() : prevQuestion(); }
+    else if (e.key === "ArrowRight") { e.preventDefault(); inExam ? examNext() : nextQuestion(); }
   });
 }
 
