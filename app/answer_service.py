@@ -29,12 +29,15 @@ def grade(qtype: str, user_answer: str, correct_answer: str):
     return user.replace(" ", "") == correct.replace(" ", "")
 
 
-def _wrong_remove_threshold(conn) -> int:
+def _wrong_remove_threshold(conn, owner_id: int) -> int:
     """
-    读取“连续答对几次后自动移出错题本”的阈值。
+    读取当前账号“连续答对几次后自动移出错题本”的阈值。
     存 settings 表键 wrong_remove_streak；0 表示答对也不移除。非法值回退默认 3，钳制在 0~10。
     """
-    row = conn.execute("SELECT value FROM settings WHERE key='wrong_remove_streak'").fetchone()
+    row = conn.execute(
+        "SELECT value FROM settings WHERE key='wrong_remove_streak' AND owner_id=?",
+        (owner_id,),
+    ).fetchone()
     raw = row["value"] if row else "3"
     try:
         n = int(str(raw).strip())
@@ -43,7 +46,7 @@ def _wrong_remove_threshold(conn) -> int:
     return max(0, min(10, n))
 
 
-def record_answer(question_id: int, user_answer: str) -> dict:
+def record_answer(question_id: int, user_answer: str, owner_id: int) -> dict:
     """
     提交一次作答，写入/更新记录。
     错题规则：答错自动进错题本；在任意练习中连续答对达到阈值后自动移出，中途答错一次连续计数清零。
@@ -64,7 +67,7 @@ def record_answer(question_id: int, user_answer: str) -> dict:
     streak_old = row["streak"] if row else 0
     is_wrong_old = row["is_wrong"] if row else 0
 
-    threshold = _wrong_remove_threshold(conn)
+    threshold = _wrong_remove_threshold(conn, owner_id)
     removed = False  # 本次作答是否把该题移出错题本
 
     if correct is True:
@@ -146,8 +149,8 @@ def reset_deck_records(deck_id: int) -> dict:
     return {"reset": count}
 
 
-def toggle_favorite(question_id: int) -> dict:
-    """切换收藏状态，返回最新是否收藏。"""
+def toggle_favorite(question_id: int, owner_id: int) -> dict:
+    """切换收藏状态，返回最新是否收藏。owner_id 预留，收藏经题目归属隔离。"""
     conn = database.get_conn()
     row = conn.execute("SELECT is_favorite FROM records WHERE question_id=?", (question_id,)).fetchone()
     fav = 0 if (row and row["is_favorite"]) else 1

@@ -26,10 +26,11 @@ def _parse_source(file_path: str):
     raise ValueError("仅支持 .docx / .xlsx 文件")
 
 
-def import_file(file_path: str, deck_name: str | None = None, source_name: str | None = None) -> dict:
+def import_file(file_path: str, owner_id: int, deck_name: str | None = None, source_name: str | None = None) -> dict:
     """
     解析文档并入库。
     :param file_path: 本地临时文件路径（.docx / .xlsx）
+    :param owner_id: 归属账号 id
     :param deck_name: 题库名称，为空则用文件名
     :param source_name: 原始上传文件名；为空则取临时文件名
     :return: 导入结果统计与警告
@@ -40,9 +41,9 @@ def import_file(file_path: str, deck_name: str | None = None, source_name: str |
     source = source_name or Path(file_path).name
     conn = database.get_conn()
 
-    # 同名文档已存在 → 在原题库内补缺；否则新建题库
+    # 同一账号内同名文档已存在 → 在原题库内补缺；否则新建题库
     existing = conn.execute(
-        "SELECT * FROM decks WHERE source = ?", (source,)
+        "SELECT * FROM decks WHERE source = ? AND owner_id = ?", (source, owner_id)
     ).fetchone()
     if existing:
         deck_id = existing["id"]
@@ -50,7 +51,8 @@ def import_file(file_path: str, deck_name: str | None = None, source_name: str |
     else:
         name = deck_name or source.rsplit(".", 1)[0]
         cur = conn.execute(
-            "INSERT INTO decks(name, source) VALUES(?, ?)", (name, source)
+            "INSERT INTO decks(owner_id, name, source) VALUES(?, ?, ?)",
+            (owner_id, name, source),
         )
         deck_id = cur.lastrowid
 
@@ -117,6 +119,6 @@ def import_file(file_path: str, deck_name: str | None = None, source_name: str |
     }
 
 
-def import_docx(file_path: str, deck_name: str | None = None) -> dict:
+def import_docx(file_path: str, owner_id: int, deck_name: str | None = None) -> dict:
     """兼容旧调用：导入 Word 文档。"""
-    return import_file(file_path, deck_name=deck_name)
+    return import_file(file_path, owner_id, deck_name=deck_name)

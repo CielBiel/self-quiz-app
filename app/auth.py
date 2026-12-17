@@ -1,12 +1,14 @@
 # -*- coding: utf-8 -*-
 """
-鉴权模块：自用单用户的简单密码登录。
-- 密码用 PBKDF2 哈希后存入 settings 表，不明文保存。
-- 登录成功后颁发一个简单签名 token，后续请求在 Header 中携带校验。
+鉴权模块：多用户账号体系。
+- 每个账号在 users 表独立存放，密码用 PBKDF2 哈希，不明文保存。
+- 登录成功后颁发带用户 id 的签名 token，后续请求在 Header 中携带校验。
+- role 取 admin（管理员，可管理账号）/ user（普通用户）。
 """
 import hashlib
 import hmac
 import base64
+import json
 import secrets
 
 from fastapi import Header, HTTPException
@@ -14,19 +16,19 @@ from fastapi import Header, HTTPException
 from .database import get_conn
 
 # 签名用的本机密钥（首次运行自动生成并写入数据库，避免硬编码）
-SETTING_KEY_PWD = "password_hash"
 SETTING_KEY_SECRET = "secret"
-DEFAULT_PASSWORD = "admin123"  # 初始默认密码，登录后建议在设置里修改
+DEFAULT_ADMIN_USERNAME = "admin"   # 初始管理员账号名
+DEFAULT_PASSWORD = "admin123"      # 初始默认密码，登录后建议在设置里修改
 
 
 def _get_secret() -> str:
     """读取/自动生成接口签名密钥。"""
     conn = get_conn()
-    row = conn.execute("SELECT value FROM settings WHERE key=?", (SETTING_KEY_SECRET,)).fetchone()
+    row = conn.execute("SELECT value FROM settings WHERE key=? AND owner_id IS NULL", (SETTING_KEY_SECRET,)).fetchone()
     if row:
         return row["value"]
     secret = secrets.token_hex(16)
-    conn.execute("INSERT INTO settings(key, value) VALUES(?, ?)", (SETTING_KEY_SECRET, secret))
+    conn.execute("INSERT INTO settings(owner_id, key, value) VALUES(NULL, ?, ?)", (SETTING_KEY_SECRET, secret))
     conn.commit()
     conn.close()
     return secret
@@ -49,70 +51,149 @@ def verify_password(password: str, stored: str) -> bool:
         return False
 
 
-def init_default_password() -> None:
-    """首次启动时写入默认密码哈希。"""
+def _row_to_user(r) -> dict:
+    return {"id": r["id"], "username": r["username"], "role": r["role"]}
+
+
+def get_user(uid: int) -> dict | None:
+    """按 id 查询账号，返回脱敏字典；不存在返回 None。"""
     conn = get_conn()
-    row = conn.execute("SELECT value FROM settings WHERE key=?", (SETTING_KEY_PWD,)).fetchone()
-    if not row:
-        conn.execute(
-            "INSERT INTO settings(key, value) VALUES(?, ?)",
-            (SETTING_KEY_PWD, hash_password(DEFAULT_PASSWORD)),
-        )
-        conn.commit()
+    r = conn.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
+    conn.close()
+    return _row_to_user(r) if r else None
+
+
+def verify_login(username: str, password: str) -> dict | None:
+    """校验用户名+密码，成功返回账号字典，失败返回 None。"""
+    conn = get_conn()
+    r = conn.execute("SELECT * FROM users WHERE username=?", (username.strip(),)).fetchone()
+    conn.close()
+    if not r or not verify_password(password, r["password_hash"]):
+        return None
+    return _row_to_user(r)
+
+
+def list_users() -> list[dict]:
+    """列出全部账号（管理员用）。"""
+    conn = get_conn()
+    rows = conn.execute("SELECT * FROM users ORDER BY id").fetchall()
+    conn.close()
+    return [_row_to_user(r) for r in rows]
+
+
+def create_user(username: str, password: str, role: str = "user") -> int:
+    """新增账号，返回新账号 id；重名或参数不合法时抛 ValueError。"""
+    username = (username or "").strip()
+    if not username or len(password) < 6:
+        raise ValueError("用户名不能为空，密码不少于 6 位")
+    conn = get_conn()
+    exists = conn.execute("SELECT id FROM users WHERE username=?", (username,)).fetchone()
+    if exists:
+        conn.close()
+        raise ValueError("该用户名已存在")
+    cur = conn.execute(
+        "INSERT INTO users(username, password_hash, role) VALUES(?, ?, ?)",
+        (username, hash_password(password), role),
+    )
+    conn.commit()
+    uid = cur.lastrowid
+    conn.close()
+    return uid
+
+
+def delete_user(uid: int) -> None:
+    """删除账号；其下题库、题目、记录由外键级联清除。账号不存在抛 ValueError。"""
+    conn = get_conn()
+    r = conn.execute("SELECT id FROM users WHERE id=?", (uid,)).fetchone()
+    if not r:
+        conn.close()
+        raise ValueError("账号不存在")
+    conn.execute("DELETE FROM users WHERE id=?", (uid,))
+    conn.commit()
     conn.close()
 
 
-def verify_login(password: str) -> bool:
-    """校验登录密码是否正确。"""
-    conn = get_conn()
-    row = conn.execute("SELECT value FROM settings WHERE key=?", (SETTING_KEY_PWD,)).fetchone()
-    conn.close()
-    if not row:
-        return False
-    return verify_password(password, row["value"])
-
-
-def change_password(old_password: str, new_password: str) -> None:
-    """校验旧密码后更新为新密码；不满足条件时抛 ValueError，由接口层转成 400。"""
+def change_password(uid: int, old_password: str, new_password: str) -> None:
+    """校验旧密码后更新为新密码；不满足条件抛 ValueError，由接口层转成 400。"""
     new_password = (new_password or "").strip()
     if len(new_password) < 6:
         raise ValueError("新密码长度不能少于 6 位")
     conn = get_conn()
-    row = conn.execute("SELECT value FROM settings WHERE key=?", (SETTING_KEY_PWD,)).fetchone()
-    if not row or not verify_password(old_password, row["value"]):
+    r = conn.execute("SELECT password_hash FROM users WHERE id=?", (uid,)).fetchone()
+    if not r or not verify_password(old_password, r["password_hash"]):
         conn.close()
         raise ValueError("旧密码错误")
+    conn.execute("UPDATE users SET password_hash=? WHERE id=?", (hash_password(new_password), uid))
+    conn.commit()
+    conn.close()
+
+
+def init_default_admin() -> None:
+    """首次启动时确保管理员账号存在，并把无主数据归属到管理员。"""
+    conn = get_conn()
+    row = conn.execute("SELECT id FROM users WHERE username=?", (DEFAULT_ADMIN_USERNAME,)).fetchone()
+    if not row:
+        # 继承旧版 settings 里的密码哈希，没有则用默认密码
+        old_pwd = conn.execute(
+            "SELECT value FROM settings WHERE key='password_hash' AND owner_id IS NULL"
+        ).fetchone()
+        pwd_hash = old_pwd["value"] if old_pwd else hash_password(DEFAULT_PASSWORD)
+        cur = conn.execute(
+            "INSERT INTO users(username, password_hash, role) VALUES(?, ?, 'admin')",
+            (DEFAULT_ADMIN_USERNAME, pwd_hash),
+        )
+        admin_id = cur.lastrowid
+        conn.execute("DELETE FROM settings WHERE key='password_hash'")
+    else:
+        admin_id = row["id"]
+
+    # 无主的题库 / 个人偏好归属到管理员；secret 为全局密钥，保持 owner_id 为空
+    conn.execute("UPDATE decks SET owner_id=? WHERE owner_id IS NULL", (admin_id,))
     conn.execute(
-        "UPDATE settings SET value=? WHERE key=?",
-        (hash_password(new_password), SETTING_KEY_PWD),
+        "UPDATE settings SET owner_id=? WHERE owner_id IS NULL AND key<>?",
+        (admin_id, SETTING_KEY_SECRET),
+    )
+    # 管理员默认错题自动移出阈值（仅在未设置过时写入）
+    conn.execute(
+        "INSERT OR IGNORE INTO settings(owner_id, key, value) VALUES(?, 'wrong_remove_streak', '3')",
+        (admin_id,),
     )
     conn.commit()
     conn.close()
 
 
-def create_token() -> str:
-    """登录成功后生成签名 token。"""
+def create_token(user: dict) -> str:
+    """登录成功后生成带用户 id 的签名 token。"""
     secret = _get_secret()
-    payload = base64.urlsafe_b64encode(b"quiz-user").decode()
+    payload = base64.urlsafe_b64encode(
+        json.dumps({"uid": user["id"], "username": user["username"]}).encode()
+    ).decode()
     sig = hmac.new(secret.encode(), payload.encode(), hashlib.sha256).hexdigest()
     return f"{payload}.{sig}"
 
 
-def verify_token(token: str) -> bool:
-    """校验请求携带的 token 是否有效。"""
+def verify_token(token: str) -> dict | None:
+    """校验 token，返回载荷字典（含 uid）；无效返回 None。"""
     try:
         secret = _get_secret()
         payload, sig = token.split(".")
         expect = hmac.new(secret.encode(), payload.encode(), hashlib.sha256).hexdigest()
-        return hmac.compare_digest(sig, expect)
+        if not hmac.compare_digest(sig, expect):
+            return None
+        return json.loads(base64.urlsafe_b64decode(payload.encode()).decode())
     except Exception:
-        return False
+        return None
 
 
-def require_auth(authorization: str = Header(default="")) -> None:
-    """FastAPI 依赖：受保护接口统一调用，校验登录状态。"""
+def require_auth(authorization: str = Header(default="")) -> dict:
+    """FastAPI 依赖：受保护接口统一调用，返回当前登录账号；未登录抛 401。"""
     if not authorization.startswith("Bearer "):
         raise HTTPException(status_code=401, detail="未登录")
     token = authorization.removeprefix("Bearer ").strip()
-    if not verify_token(token):
+    payload = verify_token(token)
+    if not payload:
         raise HTTPException(status_code=401, detail="登录已失效，请重新登录")
+    user = get_user(payload.get("uid"))
+    if not user:
+        raise HTTPException(status_code=401, detail="账号不存在，请重新登录")
+    return user

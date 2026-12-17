@@ -59,12 +59,13 @@ def _print_access_urls(port: int = 8000):
 @app.on_event("startup")
 def on_startup():
     database.init_db()
-    auth.init_default_password()
+    auth.init_default_admin()
     _print_access_urls()
 
 
 # ---------- 数据模型 ----------
 class LoginBody(BaseModel):
+    username: str
     password: str
 
 
@@ -105,35 +106,67 @@ def health():
 
 @app.post("/api/login")
 def login(body: LoginBody):
-    if not auth.verify_login(body.password):
-        raise HTTPException(status_code=401, detail="密码错误")
-    return {"token": auth.create_token()}
+    user = auth.verify_login(body.username, body.password)
+    if not user:
+        raise HTTPException(status_code=401, detail="用户名或密码错误")
+    return {"token": auth.create_token(user), "username": user["username"], "role": user["role"]}
+
+
+# ---------- 归属校验辅助 ----------
+def _owned_deck(conn, deck_id: int, uid: int):
+    """返回归属当前用户的题库；不属于则返回 None。"""
+    return conn.execute(
+        "SELECT * FROM decks WHERE id=? AND owner_id=?", (deck_id, uid)
+    ).fetchone()
+
+
+def _owned_question(conn, question_id: int, uid: int):
+    """返回归属当前用户的题目（经所属题库校验）；不属于则返回 None。"""
+    return conn.execute(
+        """
+        SELECT q.* FROM questions q JOIN decks d ON q.deck_id = d.id
+        WHERE q.id=? AND d.owner_id=?
+        """,
+        (question_id, uid),
+    ).fetchone()
+
+
+def require_admin(current: dict = Depends(auth.require_auth)) -> dict:
+    """管理员依赖：仅 role=admin 可继续，否则 403。"""
+    if current["role"] != "admin":
+        raise HTTPException(status_code=403, detail="仅管理员可操作")
+    return current
 
 
 # ---------- 题库 ----------
 @app.get("/api/decks", dependencies=[Depends(auth.require_auth)])
-def list_decks():
-    """全部题库及题量。"""
+def list_decks(current: dict = Depends(auth.require_auth)):
+    """当前账号名下的全部题库及题量。"""
     conn = database.get_conn()
     rows = conn.execute(
         """
         SELECT d.id, d.name, d.source, d.sort_order, d.updated_at,
                (SELECT COUNT(*) FROM questions q WHERE q.deck_id = d.id) AS question_count
-        FROM decks d ORDER BY d.sort_order ASC, d.updated_at DESC
-        """
+        FROM decks d WHERE d.owner_id=?
+        ORDER BY d.sort_order ASC, d.updated_at DESC
+        """,
+        (current["id"],),
     ).fetchall()
     conn.close()
     return [dict(r) for r in rows]
 
 
 @app.post("/api/decks", dependencies=[Depends(auth.require_auth)])
-def create_deck(body: DeckCreateBody):
-    """新建一个空白题库，返回题库 id 与名称。"""
+def create_deck(body: DeckCreateBody, current: dict = Depends(auth.require_auth)):
+    """新建一个空白题库，归属当前账号，返回题库 id 与名称。"""
     name = body.name.strip()
     if not name:
         raise HTTPException(status_code=400, detail="题库名称不能为空")
     conn = database.get_conn()
-    cur = conn.execute("INSERT INTO decks(name, source) VALUES(?, ?)", (name, ""))
+    cur = conn.execute(
+        "INSERT INTO decks(owner_id, name, source) VALUES(?, ?, ?)",
+        (current["id"], name, ""),
+    )
     deck_id = cur.lastrowid
     conn.commit()
     conn.close()
@@ -141,10 +174,12 @@ def create_deck(body: DeckCreateBody):
 
 
 @app.put("/api/decks/order", dependencies=[Depends(auth.require_auth)])
-def save_deck_order(body: DeckOrderBody):
+def save_deck_order(body: DeckOrderBody, current: dict = Depends(auth.require_auth)):
     """保存题库自定义拖拽顺序：按传入 id 数组顺序写入 sort_order（越小越靠前）。"""
     conn = database.get_conn()
-    valid = {r["id"] for r in conn.execute("SELECT id FROM decks").fetchall()}
+    valid = {r["id"] for r in conn.execute(
+        "SELECT id FROM decks WHERE owner_id=?", (current["id"],)
+    ).fetchall()}
     for idx, deck_id in enumerate(body.order):
         if deck_id in valid:
             conn.execute("UPDATE decks SET sort_order=? WHERE id=?", (idx, deck_id))
@@ -154,10 +189,10 @@ def save_deck_order(body: DeckOrderBody):
 
 
 @app.delete("/api/decks/{deck_id}", dependencies=[Depends(auth.require_auth)])
-def delete_deck(deck_id: int):
+def delete_deck(deck_id: int, current: dict = Depends(auth.require_auth)):
     """删除整套题库：题目、选项、作答记录由外键级联删除，不可恢复。"""
     conn = database.get_conn()
-    deck = conn.execute("SELECT id FROM decks WHERE id=?", (deck_id,)).fetchone()
+    deck = _owned_deck(conn, deck_id, current["id"])
     if not deck:
         conn.close()
         raise HTTPException(status_code=404, detail="题库不存在")
@@ -199,11 +234,16 @@ def _load_question(q) -> dict:
 
 
 @app.get("/api/decks/{deck_id}/questions", dependencies=[Depends(auth.require_auth)])
-def list_questions(deck_id: int, mode: str = "order"):
+def list_questions(deck_id: int, mode: str = "order", current: dict = Depends(auth.require_auth)):
     """
     某题库下的题目列表。
     mode: order 顺序 / wrong 错题 / favorite 收藏
     """
+    conn = database.get_conn()
+    if not _owned_deck(conn, deck_id, current["id"]):
+        conn.close()
+        raise HTTPException(status_code=404, detail="题库不存在")
+
     sql = """
         SELECT q.*, r.times, r.correct_times, r.streak, r.last_result, r.is_wrong, r.is_favorite
         FROM questions q LEFT JOIN records r ON r.question_id = q.id
@@ -216,17 +256,16 @@ def list_questions(deck_id: int, mode: str = "order"):
         sql += " AND r.is_favorite = 1"
     sql += " ORDER BY q.order_no"
 
-    conn = database.get_conn()
     rows = conn.execute(sql, [deck_id] + params).fetchall()
     conn.close()
     return [_load_question(r) for r in rows]
 
 
 @app.get("/api/questions/{question_id}", dependencies=[Depends(auth.require_auth)])
-def get_question(question_id: int):
+def get_question(question_id: int, current: dict = Depends(auth.require_auth)):
     """单题详情。"""
     conn = database.get_conn()
-    q = conn.execute("SELECT * FROM questions WHERE id=?", (question_id,)).fetchone()
+    q = _owned_question(conn, question_id, current["id"])
     conn.close()
     if not q:
         raise HTTPException(status_code=404, detail="题目不存在")
@@ -234,13 +273,13 @@ def get_question(question_id: int):
 
 
 @app.put("/api/questions/{question_id}", dependencies=[Depends(auth.require_auth)])
-def update_question(question_id: int, body: QuestionEditBody):
+def update_question(question_id: int, body: QuestionEditBody, current: dict = Depends(auth.require_auth)):
     """保存题目编辑：更新题型/题干/答案/解析，并整体替换选项。"""
     if body.type not in QUESTION_TYPES:
         raise HTTPException(status_code=400, detail="题型不合法")
 
     conn = database.get_conn()
-    q = conn.execute("SELECT id FROM questions WHERE id=?", (question_id,)).fetchone()
+    q = _owned_question(conn, question_id, current["id"])
     if not q:
         conn.close()
         raise HTTPException(status_code=404, detail="题目不存在")
@@ -269,10 +308,10 @@ def update_question(question_id: int, body: QuestionEditBody):
 
 
 @app.delete("/api/questions/{question_id}", dependencies=[Depends(auth.require_auth)])
-def delete_question(question_id: int):
+def delete_question(question_id: int, current: dict = Depends(auth.require_auth)):
     """删除整道题（选项、作答记录由外键级联删除）。"""
     conn = database.get_conn()
-    q = conn.execute("SELECT id FROM questions WHERE id=?", (question_id,)).fetchone()
+    q = _owned_question(conn, question_id, current["id"])
     if not q:
         conn.close()
         raise HTTPException(status_code=404, detail="题目不存在")
@@ -283,13 +322,13 @@ def delete_question(question_id: int):
 
 
 @app.post("/api/decks/{deck_id}/questions", dependencies=[Depends(auth.require_auth)])
-def add_question(deck_id: int, body: QuestionEditBody):
+def add_question(deck_id: int, body: QuestionEditBody, current: dict = Depends(auth.require_auth)):
     """在指定题库下手动新增一道题（题型/题干/选项/答案/解析）。"""
     if body.type not in QUESTION_TYPES:
         raise HTTPException(status_code=400, detail="题型不合法")
 
     conn = database.get_conn()
-    deck = conn.execute("SELECT id FROM decks WHERE id=?", (deck_id,)).fetchone()
+    deck = _owned_deck(conn, deck_id, current["id"])
     if not deck:
         conn.close()
         raise HTTPException(status_code=404, detail="题库不存在")
@@ -333,24 +372,37 @@ def add_question(deck_id: int, body: QuestionEditBody):
 
 # ---------- 答题与记录 ----------
 @app.post("/api/questions/{question_id}/answer", dependencies=[Depends(auth.require_auth)])
-def submit_answer(question_id: int, body: AnswerBody):
+def submit_answer(question_id: int, body: AnswerBody, current: dict = Depends(auth.require_auth)):
     """提交作答，返回判分结果与最新统计。"""
+    conn = database.get_conn()
+    if not _owned_question(conn, question_id, current["id"]):
+        conn.close()
+        raise HTTPException(status_code=404, detail="题目不存在")
+    conn.close()
     try:
-        return answer_service.record_answer(question_id, body.answer)
+        return answer_service.record_answer(question_id, body.answer, current["id"])
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
 
 
 @app.post("/api/questions/{question_id}/favorite", dependencies=[Depends(auth.require_auth)])
-def fav_question(question_id: int):
+def fav_question(question_id: int, current: dict = Depends(auth.require_auth)):
     """切换收藏。"""
-    return answer_service.toggle_favorite(question_id)
+    conn = database.get_conn()
+    if not _owned_question(conn, question_id, current["id"]):
+        conn.close()
+        raise HTTPException(status_code=404, detail="题目不存在")
+    conn.close()
+    return answer_service.toggle_favorite(question_id, current["id"])
 
 
 @app.get("/api/decks/{deck_id}/sheet", dependencies=[Depends(auth.require_auth)])
-def answer_sheet(deck_id: int):
+def answer_sheet(deck_id: int, current: dict = Depends(auth.require_auth)):
     """答题卡：每题对错状态，用于成绩网格。"""
     conn = database.get_conn()
+    if not _owned_deck(conn, deck_id, current["id"]):
+        conn.close()
+        raise HTTPException(status_code=404, detail="题库不存在")
     rows = conn.execute(
         """
         SELECT q.id, r.last_result
@@ -364,12 +416,15 @@ def answer_sheet(deck_id: int):
 
 
 @app.get("/api/decks/{deck_id}/stats", dependencies=[Depends(auth.require_auth)])
-def deck_stats(deck_id: int):
+def deck_stats(deck_id: int, current: dict = Depends(auth.require_auth)):
     """
     错题 / 收藏统计：错题总数、收藏总数，以及错题按题型分组数量。
     题型分组：single 单选 / multi 多选 / judge 判断 / essay 简答·论述。
     """
     conn = database.get_conn()
+    if not _owned_deck(conn, deck_id, current["id"]):
+        conn.close()
+        raise HTTPException(status_code=404, detail="题库不存在")
     totals = conn.execute(
         """
         SELECT
@@ -406,11 +461,13 @@ def reset_deck(deck_id: int):
 
 # ---------- 设置 ----------
 @app.get("/api/settings", dependencies=[Depends(auth.require_auth)])
-def get_settings():
+def get_settings(current: dict = Depends(auth.require_auth)):
     # 内部敏感键不下发给前端
     private_keys = {"password_hash", "secret"}
     conn = database.get_conn()
-    rows = conn.execute("SELECT key, value FROM settings").fetchall()
+    rows = conn.execute(
+        "SELECT key, value FROM settings WHERE owner_id=?", (current["id"],)
+    ).fetchall()
     conn.close()
     return {r["key"]: r["value"] for r in rows if r["key"] not in private_keys}
 
@@ -426,11 +483,14 @@ class ChangePwdBody(BaseModel):
 
 
 @app.put("/api/settings", dependencies=[Depends(auth.require_auth)])
-def save_setting(body: SettingBody):
+def save_setting(body: SettingBody, current: dict = Depends(auth.require_auth)):
     conn = database.get_conn()
     conn.execute(
-        "INSERT INTO settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-        (body.key, body.value),
+        """
+        INSERT INTO settings(owner_id, key, value) VALUES(?, ?, ?)
+        ON CONFLICT(owner_id, key) DO UPDATE SET value=excluded.value
+        """,
+        (current["id"], body.key, body.value),
     )
     conn.commit()
     conn.close()
@@ -438,19 +498,55 @@ def save_setting(body: SettingBody):
 
 
 @app.put("/api/settings/password", dependencies=[Depends(auth.require_auth)])
-def change_password(body: ChangePwdBody):
-    """修改登录密码：先校验旧密码，通过后写入新密码哈希。"""
+def change_password(body: ChangePwdBody, current: dict = Depends(auth.require_auth)):
+    """修改当前账号登录密码：先校验旧密码，通过后写入新密码哈希。"""
     try:
-        auth.change_password(body.old_password, body.new_password)
+        auth.change_password(current["id"], body.old_password, body.new_password)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     return {"ok": True}
 
 
+# ---------- 账号管理（仅管理员） ----------
+class UserBody(BaseModel):
+    username: str
+    password: str
+    role: str = "user"
+
+
+@app.get("/api/users", dependencies=[Depends(require_admin)])
+def list_users(admin: dict = Depends(require_admin)):
+    """列出全部账号。"""
+    return auth.list_users()
+
+
+@app.post("/api/users", dependencies=[Depends(require_admin)])
+def add_user(body: UserBody, admin: dict = Depends(require_admin)):
+    """新增一个账号（普通用户或管理员）。"""
+    role = body.role if body.role in ("admin", "user") else "user"
+    try:
+        uid = auth.create_user(body.username, body.password, role)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return {"id": uid, "username": body.username, "role": role}
+
+
+@app.delete("/api/users/{uid}", dependencies=[Depends(require_admin)])
+def remove_user(uid: int, admin: dict = Depends(require_admin)):
+    """删除账号；其下题库、题目、记录由外键级联清除。不能删除当前管理员。"""
+    if uid == admin["id"]:
+        raise HTTPException(status_code=400, detail="不能删除当前登录的管理员账号")
+    try:
+        auth.delete_user(uid)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    return {"ok": True}
+
+
 # ---------- 上传导入 ----------
 @app.post("/api/import", dependencies=[Depends(auth.require_auth)])
-async def upload_import(file: UploadFile = File(...)):
-    """上传 Word/Excel 题库并解析入库（同名文档只补新增题）。"""
+async def upload_import(file: UploadFile = File(...), current: dict = Depends(auth.require_auth)):
+    """上传 Word/Excel 题库并解析入库（同名文档只补新增题），归属当前账号。"""
     suffix = Path(file.filename or "quiz.xlsx").suffix.lower()
     if suffix not in (".docx", ".xlsx"):
         raise HTTPException(status_code=400, detail="仅支持 Word(.docx) 与 Excel(.xlsx) 文件")
@@ -458,7 +554,7 @@ async def upload_import(file: UploadFile = File(...)):
         tmp.write(await file.read())
         tmp_path = tmp.name
     try:
-        result = importer.import_file(tmp_path, source_name=file.filename)
+        result = importer.import_file(tmp_path, current["id"], source_name=file.filename)
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"导入失败：{e}")
     return result

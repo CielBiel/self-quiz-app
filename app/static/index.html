@@ -226,8 +226,12 @@
       <h1>自用刷题工具</h1>
       <p class="muted">登录后开始练习，数据保存在自己的后端。</p>
       <div class="field" style="margin-top:28px;">
+        <label>用户名</label>
+        <input type="text" id="login-name" placeholder="请输入用户名" autocomplete="username">
+      </div>
+      <div class="field">
         <label>登录密码</label>
-        <input type="password" id="login-pwd" placeholder="请输入密码">
+        <input type="password" id="login-pwd" placeholder="请输入密码" autocomplete="current-password">
       </div>
       <button class="btn primary" onclick="doLogin()">登 录</button>
       <div class="err" id="login-err"></div>
@@ -462,6 +466,10 @@
       <div class="set-row">字体大小<div class="seg"><span>小号</span><span class="on">标准</span><span>大号</span></div></div>
     </div>
     <div class="set-group">
+      <div class="set-row">当前账号<span id="settings-username" style="font-weight:600;margin-left:auto;"></span></div>
+      <div class="set-row"><button class="btn outline" onclick="logout()">退出登录</button></div>
+    </div>
+    <div class="set-group">
       <div style="padding:16px;">
         <div style="font-weight:600;margin-bottom:4px;">修改登录密码</div>
         <div class="field"><label>旧密码</label><input type="password" id="pwd-old" placeholder="请输入当前密码"></div>
@@ -676,6 +684,7 @@
 /* ================= 全局状态 ================= */
 const state = {
   token: localStorage.getItem("token") || "",
+  username: localStorage.getItem("username") || "",
   deckId: null,
   deckName: "",
   questions: [],   // 当前练习的题目数组
@@ -760,19 +769,24 @@ function go(id) {
 
 /* ================= 登录 ================= */
 async function doLogin() {
+  const name = document.getElementById("login-name").value.trim();
   const pwd = document.getElementById("login-pwd").value;
+  const errEl = document.getElementById("login-err");
+  if (!name) { errEl.textContent = "请输入用户名"; return; }
   try {
     const resp = await fetch("/api/login", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ password: pwd })
+      body: JSON.stringify({ username: name, password: pwd })
     });
-    if (!resp.ok) { document.getElementById("login-err").textContent = "密码错误"; return; }
     const data = await resp.json();
+    if (!resp.ok) { errEl.textContent = data.detail || "用户名或密码错误"; return; }
     state.token = data.token;
+    state.username = data.username;
     localStorage.setItem("token", data.token);
+    localStorage.setItem("username", data.username);
     goHome();
   } catch (e) {
-    document.getElementById("login-err").textContent = "网络错误：" + e.message;
+    errEl.textContent = "网络错误：" + e.message;
   }
 }
 
@@ -1644,12 +1658,24 @@ function goQuiz() { go("view-quiz"); }
 /* ================= 设置：错题自动移出阈值 ================= */
 /* 从后端拉取设置，回填“连续做对几次移出”控件 */
 async function loadSettings() {
+  const nameEl = document.getElementById("settings-username");
+  if (nameEl) nameEl.textContent = state.username || "-";
   try {
     const s = await api("/api/settings");
     const n = parseInt(s.wrong_remove_streak, 10);
     state.wrongStreak = Number.isNaN(n) ? 3 : Math.max(0, Math.min(10, n));
     document.getElementById("wrong-streak-num").textContent = state.wrongStreak;
   } catch (e) { /* 拉取失败时保持默认 3 */ }
+}
+
+/* 退出登录：清除本地凭证并回到登录页 */
+function logout() {
+  if (!confirm("确定退出当前账号吗？")) return;
+  localStorage.removeItem("token");
+  localStorage.removeItem("username");
+  state.token = "";
+  state.username = "";
+  go("view-login");
 }
 
 /* 步进调整阈值：0 表示不移除，上限 10，改动后立即存到后端 */

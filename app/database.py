@@ -26,11 +26,25 @@ def init_db() -> None:
     conn = get_conn()
     cur = conn.cursor()
 
-    # 题库表：一个科目/一套卷子对应一条
+    # 用户表：每个账号独立空间，role 取 admin（管理员）/ user（普通用户）
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS users (
+            id           INTEGER PRIMARY KEY AUTOINCREMENT,
+            username     TEXT NOT NULL UNIQUE,
+            password_hash TEXT NOT NULL,
+            role         TEXT NOT NULL DEFAULT 'user',
+            created_at   TEXT DEFAULT (datetime('now','localtime'))
+        )
+        """
+    )
+
+    # 题库表：一个科目/一套卷子对应一条，owner_id 归属哪个账号
     cur.execute(
         """
         CREATE TABLE IF NOT EXISTS decks (
             id         INTEGER PRIMARY KEY AUTOINCREMENT,
+            owner_id   INTEGER REFERENCES users(id) ON DELETE CASCADE,
             name       TEXT NOT NULL,                 -- 题库名称
             source     TEXT,                        -- 来源文件名
             sort_order INTEGER DEFAULT 0,           -- 自定义排序序号，越小越靠前
@@ -86,12 +100,14 @@ def init_db() -> None:
         """
     )
 
-    # 设置表：键值对存放个人练习偏好（乱序、自动跳转、主题等）
+    # 设置表：按账号存放个人练习偏好（乱序、自动跳转、错题阈值等），(owner_id, key) 唯一
     cur.execute(
         """
         CREATE TABLE IF NOT EXISTS settings (
-            key   TEXT PRIMARY KEY,
-            value TEXT
+            owner_id INTEGER,
+            key      TEXT,
+            value    TEXT,
+            PRIMARY KEY (owner_id, key)
         )
         """
     )
@@ -101,15 +117,30 @@ def init_db() -> None:
     if "streak" not in columns:
         cur.execute("ALTER TABLE records ADD COLUMN streak INTEGER NOT NULL DEFAULT 0")
 
-    # ---- 旧库兼容迁移：老库 decks 表没有 sort_order 列时补齐 ----
+    # ---- 旧库兼容迁移：老库 decks 表没有 sort_order / owner_id 列时补齐 ----
     deck_cols = {row["name"] for row in cur.execute("PRAGMA table_info(decks)").fetchall()}
     if "sort_order" not in deck_cols:
         cur.execute("ALTER TABLE decks ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0")
+    if "owner_id" not in deck_cols:
+        cur.execute("ALTER TABLE decks ADD COLUMN owner_id INTEGER")
 
-    # ---- 错题自动移出阈值的默认设置（仅在未设置过时写入，0 表示不移除）----
-    cur.execute(
-        "INSERT OR IGNORE INTO settings(key, value) VALUES('wrong_remove_streak', '3')"
-    )
+    # ---- 旧库兼容迁移：老库 settings 表没有 owner_id 列时，重建为按账号结构并迁移旧值 ----
+    setting_cols = {row["name"] for row in cur.execute("PRAGMA table_info(settings)").fetchall()}
+    if "owner_id" not in setting_cols:
+        old_rows = cur.execute("SELECT key, value FROM settings").fetchall()
+        cur.execute("DROP TABLE settings")
+        cur.execute(
+            """
+            CREATE TABLE settings (
+                owner_id INTEGER,
+                key      TEXT,
+                value    TEXT,
+                PRIMARY KEY (owner_id, key)
+            )
+            """
+        )
+        for r in old_rows:
+            cur.execute("INSERT INTO settings(owner_id, key, value) VALUES(NULL, ?, ?)", (r["key"], r["value"]))
 
     conn.commit()
     conn.close()
