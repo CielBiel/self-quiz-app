@@ -33,10 +33,14 @@ self-quiz-app/
 │   ├── answer_service.py # 判分与做题记录
 │   └── static/
 │       └── index.html    # 前端单页（登录/题库/答题/背题/答题卡/编辑/设置）
+├── deploy/
+│   ├── self-quiz-app.service  # Linux systemd 常驻服务单元（云服务器）
+│   └── start_server.sh        # Linux 手动前台启动脚本（排错用）
 ├── data/quiz.db         # 数据库文件（运行后生成，不进仓库）
 ├── requirements.txt     # 依赖清单
 ├── run_local.bat        # Windows 局域网监听启动脚本
 ├── MOBILE_GUIDE.md      # 手机连接测试详细教程（命令行步骤 + 报错对照 + 排查）
+├── DEPLOY_SERVER.md     # 国内云服务器公网部署指南（选型/域名备案/常驻/反代/备份）
 └── import_sample.py     # 命令行导入题库样例脚本
 ```
 
@@ -89,9 +93,15 @@ self-quiz-app/
 
 备用：安卓 USB 调试（不依赖 Wi-Fi）。开启 USB 调试后，电脑执行 `adb reverse tcp:8000 tcp:8000`，手机浏览器访问 `http://127.0.0.1:8000`。
 
+## 公网部署（国内云服务器）
+
+要在外网用手机流量随时访问、做题记录存云端、并在线改题 / 上传 Word 导入，把后端部署到一台国内云服务器常驻运行。选型建议、域名与备案、初始化、导入题库、systemd 常驻、Nginx 反代、备份与排错见 [DEPLOY_SERVER.md](DEPLOY_SERVER.md)。
+
+> GitHub / GitHub Pages 只能托管静态文件，不会运行 Python 后端；从仓库链接打开看到的是本 README 文档，不是刷题应用。要得到可交互的答题 / 答题卡界面，必须启动后端（本机局域网或云服务器）。
+
 ## 默认登录密码
 
-- 初始密码：`admin123`（哈希存储，后续可在设置中修改）。
+- 初始密码：`admin123`（哈希存储，后续可在设置中修改）。公网部署后请第一时间改密码。
 
 ## 导入题库
 
@@ -124,7 +134,7 @@ self-quiz-app/
 ## 数据同步说明
 
 做题记录（错题、收藏、进度、正确率）都写入后端 SQLite 数据库 `data/quiz.db`。
-手机、电脑访问**同一个后端地址**即可读到一致数据；本版本用于本机 / 局域网运行。
+手机、电脑访问**同一个后端地址**即可读到一致数据：本机 / 局域网运行时存在电脑本地；部署到云服务器后存在服务器云端，多端共享，详见 [DEPLOY_SERVER.md](DEPLOY_SERVER.md)。
 
 ## 后续可扩展
 
