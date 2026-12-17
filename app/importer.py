@@ -67,8 +67,12 @@ def import_file(file_path: str, deck_name: str | None = None, source_name: str |
     skipped = 0
 
     for it in items:
-        # 题干重复（含本次已入库的）跳过；空题干不参与去重
-        if it["content"] and it["content"] in existing_contents:
+        # 空题干题（源文档选项标号串行拆出的残题）直接跳过，不入库
+        if not it["content"]:
+            skipped += 1
+            continue
+        # 题干重复（含本次已入库的）跳过
+        if it["content"] in existing_contents:
             skipped += 1
             continue
 

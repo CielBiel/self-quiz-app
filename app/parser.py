@@ -1,9 +1,16 @@
 # -*- coding: utf-8 -*-
 """
-题库导入解析器。
-支持解析当前样例这种 Word 文档：
-  - 单选 / 多选 / 判断：题干 → 选项(A. B. C. D.) → 【答案】X
+题库导入解析器，兼容两种 Word 排版：
+
+格式一（编号 + 独立答案行）：
+  - 单选 / 多选 / 判断：题干「1. xxxx」→ 选项「A. xxx」→「【答案】X」
   - 简答 / 论述：题干 → 参考答案/参考要点 → 多段参考答案
+
+格式二（无编号 + 内嵌答案，常见于按题型导出的卷库）：
+  - 首行为裸题型标题：「单选 / 多选 / 判断 / 简答 / 论述」
+  - 题干为连续自然语言段落（多选可能跨两段），答案嵌在题干括号「（A）」内；
+    判断题没有括号答案，正确选项尾部带「👌」（A.对 / B.错）。
+
 解析结果为结构化字典列表，再由入库函数写入数据库。
 """
 import re
@@ -19,6 +26,10 @@ RE_ANSWER = re.compile(r"^【答案】\s*(.+?)\s*$")
 RE_ESSAY_MARK = re.compile(r"^(参考答案|参考要点)\s*[：:]\s*$")
 # 分节标题：一、二、三……
 RE_SECTION = re.compile(r"^[一二三四五六七八九十]+、\s*(.+)$")
+# 内嵌括号答案：（A）/（ABD）/（对）/（错）
+RE_BRACKET = re.compile(r"（\s*([A-H]{1,4}|对|错|正确|错误)\s*）")
+# 裸题型标题：整行就是 单选 / 多选题 / 判断 ……
+RE_PLAIN_TITLE = re.compile(r"^\s*(单选题?|多选题?|判断题?|简答题?|论述题?)\s*$")
 
 
 def _section_type(title: str) -> str:
@@ -80,6 +91,9 @@ def parse_paragraphs(ps: List[str]) -> Tuple[List[Dict], List[str]]:
     def close_current():
         nonlocal current
         if current is not None:
+            # 判断题：用选项表情对应的标号回填答案（A→对，B→错）
+            if current["type"] == "judge" and current.get("_correct_label"):
+                current["answer"] = "对" if current["_correct_label"] == "A" else "错"
             items.append(current)
         current = None
 
@@ -95,15 +109,51 @@ def parse_paragraphs(ps: List[str]) -> Tuple[List[Dict], List[str]]:
             qtype = _section_type(m_sec.group(1))
             continue
 
-        # 2) 主观题答案标记行：后续段落并入参考答案
+        # 2) 裸题型标题 → 切换题型（格式二首行）
+        if RE_PLAIN_TITLE.match(line):
+            qtype = _section_type(line)
+            continue
+
+        # 3) 主观题答案标记行：后续段落并入参考答案
         if RE_ESSAY_MARK.match(line) and current is not None and current["type"] == "essay":
             current["_in_answer"] = True
             continue
 
-        # 3) 新题干
+        # 4) 选项行（客观题收集）
+        m_opt = RE_OPTION.match(line)
+        if m_opt and current is not None and current["type"] in ("single", "multi", "judge"):
+            label = m_opt.group(1)
+            text = m_opt.group(2).strip()
+            is_correct = "👌" in text
+            text = text.replace("👌", "").strip()
+            labels = [o["label"] for o in current["options"]]
+            if label in labels:
+                # 第二轮重复标号：源文档把两题挤进同一题块，拆成新题；
+                # 拆出的第二题题干/答案在源文档中缺失，留空待手动补全。
+                close_current()
+                pending_split = True
+                current = {
+                    "type": qtype,
+                    "content": "",
+                    "options": [{"label": label, "text": text}],
+                    "answer": "",
+                    "analysis": "",
+                    "_in_answer": False,
+                }
+                if is_correct:
+                    current["_correct_label"] = label
+            else:
+                current["options"].append({"label": label, "text": text})
+                if is_correct:
+                    current["_correct_label"] = label
+            current["_has_options"] = True
+            continue
+
+        # 5) 旧编号题干 → 关闭上一题，新建
         m_q = RE_QUESTION.match(line)
         if m_q:
             close_current()
+            pending_split = False
             current = {
                 "type": qtype,
                 "content": _clean_content(m_q.group(1)),
@@ -114,29 +164,7 @@ def parse_paragraphs(ps: List[str]) -> Tuple[List[Dict], List[str]]:
             }
             continue
 
-        # 4) 选项行（仅客观题收集）
-        m_opt = RE_OPTION.match(line)
-        if m_opt and current is not None and current["type"] in ("single", "multi"):
-            label = m_opt.group(1)
-            labels = [o["label"] for o in current["options"]]
-            if label in labels:
-                # 第二轮重复标号：源文档把两题挤进同一题块，拆成新题；
-                # 拆出的第二题题干/答案在源文档中缺失，留空待手动补全。
-                close_current()
-                pending_split = True
-                current = {
-                    "type": qtype,
-                    "content": "",
-                    "options": [{"label": label, "text": m_opt.group(2).strip()}],
-                    "answer": "",
-                    "analysis": "",
-                    "_in_answer": False,
-                }
-            else:
-                current["options"].append({"label": label, "text": m_opt.group(2).strip()})
-            continue
-
-        # 5) 客观题答案行
+        # 6) 旧格式独立答案行
         m_ans = RE_ANSWER.match(line)
         if m_ans and current is not None and current["type"] in ("single", "multi", "judge"):
             raw = m_ans.group(1)
@@ -152,12 +180,42 @@ def parse_paragraphs(ps: List[str]) -> Tuple[List[Dict], List[str]]:
                 target["answer"] = raw
             continue
 
-        # 6) 主观题答案正文：累加进 answer
+        # 7) 主观题答案正文：累加进 answer
         if current is not None and current["type"] == "essay" and current.get("_in_answer"):
             if _is_noise_line(line):
                 continue
             current["answer"] = (current["answer"] + "\n" + line).strip()
             continue
+
+        # 8) 无编号题干段（格式二）：提取内嵌括号答案，括号本身不入题干
+        mbr = RE_BRACKET.search(line)
+        stem = RE_BRACKET.sub("", line).strip()
+        stem = re.sub(r"\s{2,}", " ", stem)
+
+        if current is not None and not current.get("_has_options"):
+            # 上一题还没收过选项 → 本段是题干续段（多选跨两段），拼接
+            current["content"] = (current["content"] + " " + stem).strip()
+        else:
+            close_current()
+            pending_split = False
+            current = {
+                "type": qtype,
+                "content": stem,
+                "options": [],
+                "answer": "",
+                "analysis": "",
+                "_in_answer": False,
+            }
+
+        if mbr:
+            raw_ans = mbr.group(1)
+            if current["type"] == "judge":
+                current["answer"] = _normalize_judge(raw_ans)
+            elif current["type"] == "multi":
+                current["answer"] = ",".join(sorted(set(raw_ans)))
+            else:
+                current["answer"] = raw_ans
+        continue
 
     close_current()
 
@@ -173,5 +231,7 @@ def parse_paragraphs(ps: List[str]) -> Tuple[List[Dict], List[str]]:
     # 清理内部临时字段
     for it in items:
         it.pop("_in_answer", None)
+        it.pop("_correct_label", None)
+        it.pop("_has_options", None)
 
     return items, warnings
