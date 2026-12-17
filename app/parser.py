@@ -180,11 +180,14 @@ def parse_paragraphs(ps: List[str]) -> Tuple[List[Dict], List[str]]:
                 target["answer"] = raw
             continue
 
-        # 7) 主观题答案正文：累加进 answer
-        if current is not None and current["type"] == "essay" and current.get("_in_answer"):
-            if _is_noise_line(line):
-                continue
-            current["answer"] = (current["answer"] + "\n" + line).strip()
+        # 7) 主观题答案正文：题干之后的普通段落一律归入参考答案
+        #    （兼容有「参考答案：」标记和无标记两种卷库；主观题没有选项，题干段后即答案段）
+        if current is not None and current["type"] == "essay":
+            seg = re.sub(r"^(答|参考答案|参考要点)\s*[：:]\s*", "", line).strip()
+            # 去掉答案尾部孤立的作答次数噪声，如「……要求。4次」
+            seg = re.sub(r"[。！？!?]\s*\d+\s*次\s*$", "。", seg).strip()
+            if not _is_noise_line(seg):
+                current["answer"] = (current["answer"] + "\n" + seg).strip()
             continue
 
         # 8) 无编号题干段（格式二）：提取内嵌括号答案，括号本身不入题干
