@@ -1,0 +1,23 @@
+[Unit]
+# 自用刷题网站 · systemd 常驻服务单元
+# 适用：Ubuntu 22.04 / Debian 12 等使用 systemd 的 Linux 云服务器
+# 部署步骤见仓库根目录 DEPLOY_SERVER.md
+Description=Self Quiz App (FastAPI + SQLite)
+After=network.target
+
+[Service]
+# 工作目录：代码在服务器上的绝对路径，与文档保持一致
+WorkingDirectory=/opt/self-quiz-app
+# 虚拟环境里的 uvicorn 可执行文件
+# 直接用 IP:8000 访问时保持 0.0.0.0；若前面挂 Nginx 反代，可改成 127.0.0.1 只监听本机
+ExecStart=/opt/self-quiz-app/.venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8000
+# 输出不缓冲，便于 journalctl 看日志
+Environment=PYTHONUNBUFFERED=1
+# 崩溃 / 重启机器后自动拉起
+Restart=always
+RestartSec=3
+# 自用场景默认用 root 运行；如建了专用用户，改成对应用户并保证其可读 data/ 目录
+User=root
+
+[Install]
+WantedBy=multi-user.target
