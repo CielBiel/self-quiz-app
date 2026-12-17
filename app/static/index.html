@@ -720,9 +720,24 @@ function clearProgress(deckId) {
 /* ================= 接口封装 ================= */
 async function api(path, options = {}) {
   const headers = { "Authorization": "Bearer " + state.token, ...(options.headers || {}) };
+  // 有 JSON 请求体但未显式指定 Content-Type 时兜底补上；FormData 交给浏览器自动带 boundary
+  if (options.body != null && !(options.body instanceof FormData) && !headers["Content-Type"]) {
+    headers["Content-Type"] = "application/json";
+  }
   const resp = await fetch(path, { ...options, headers });
   if (resp.status === 401) { location.reload(); }
-  if (!resp.ok) throw new Error((await resp.json()).detail || "请求失败");
+  if (!resp.ok) {
+    // 统一把后端 detail（字符串/数组/对象）转成可读字符串，避免界面显示 [object Object]
+    let msg = "请求失败";
+    try {
+      const errBody = await resp.json();
+      const d = errBody.detail;
+      if (typeof d === "string") msg = d;
+      else if (Array.isArray(d)) msg = d.map(x => (x && (x.msg || x.message)) || "校验失败").join("；");
+      else if (d) msg = String(d);
+    } catch (e) { /* 响应体非 JSON 时保留默认提示 */ }
+    throw new Error(msg);
+  }
   return resp.json();
 }
 
