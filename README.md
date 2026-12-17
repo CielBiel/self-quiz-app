@@ -130,4 +130,4 @@ quiz-app/
 
 - 语音读题（前端语音按钮目前为占位提示）。
 - 其余设置开关（自动跳转、音效、主题、字体）接入后端并持久化；选项乱序开关真正生效。
-- 公网部署：Vercel / Render / 轻量云服务器 + 域名。
+- 公网部署：已提供 Cloudflare Workers + D1 云端适配（`worker/`），步骤见 [DEPLOY_CLOUDFLARE.md](DEPLOY_CLOUDFLARE.md)；也可选择 Render / 轻量云服务器等能直接运行 Python+SQLite 的平台。
