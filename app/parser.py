@@ -30,6 +30,10 @@ RE_SECTION = re.compile(r"^[一二三四五六七八九十]+、\s*(.+)$")
 RE_BRACKET = re.compile(r"（\s*([A-H]{1,4}|对|错|正确|错误)\s*）")
 # 裸题型标题：整行就是 单选 / 多选题 / 判断 ……
 RE_PLAIN_TITLE = re.compile(r"^\s*(单选题?|多选题?|判断题?|简答题?|论述题?)\s*$")
+# 题型标注行：33. (论述题, 30 分) / (单选题) 等，括号内标明题型
+RE_TYPE_TAG = re.compile(r"[（(]\s*(单选题?|多选题?|判断题?|简答题?|论述题?)\s*[,，]?[^)）]*[)）]")
+# 纯分节序号行：一 / 二 / 五，七（只有序号、不带标题文字）
+RE_ORDINAL = re.compile(r"^[一二三四五六七八九十]+(?:[，,、][一二三四五六七八九十]+)*$")
 
 
 def _section_type(title: str) -> str:
@@ -112,6 +116,17 @@ def parse_paragraphs(ps: List[str]) -> Tuple[List[Dict], List[str]]:
         # 2) 裸题型标题 → 切换题型（格式二首行）
         if RE_PLAIN_TITLE.match(line):
             qtype = _section_type(line)
+            continue
+
+        # 2.5) 题型标注行：33. (论述题, 30 分) → 收束上一题并按括号内文字定题型
+        m_tag = RE_TYPE_TAG.search(line)
+        if m_tag:
+            close_current()
+            qtype = _section_type(m_tag.group(1))
+            continue
+
+        # 2.6) 纯分节序号行（一 / 二 / 五，七）→ 噪声，跳过
+        if RE_ORDINAL.match(line):
             continue
 
         # 3) 主观题答案标记行：后续段落并入参考答案
@@ -221,6 +236,18 @@ def parse_paragraphs(ps: List[str]) -> Tuple[List[Dict], List[str]]:
         continue
 
     close_current()
+
+    # 剔除文档标题残题：题型未定、无答案、无选项、短行且不含句末标点
+    items = [
+        it for it in items
+        if not (
+            it["type"] == "unknown"
+            and not it["answer"]
+            and not it["options"]
+            and len(it["content"].strip()) < 10
+            and not re.search(r"[？?。！!]", it["content"])
+        )
+    ]
 
     # ---- 解析后校验，收集警告 ----
     for idx, it in enumerate(items, start=1):

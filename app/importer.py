@@ -16,7 +16,10 @@ def _parse_source(file_path: str):
     if suffix == ".docx":
         import docx
         doc = docx.Document(file_path)
-        paragraphs = [p.text for p in doc.paragraphs]
+        # 段内软换行（\n）也要拆成独立行，避免整份卷库被当成一行
+        paragraphs = []
+        for p in doc.paragraphs:
+            paragraphs.extend(p.text.split("\n"))
         return parser.parse_paragraphs(paragraphs)
     if suffix == ".xlsx":
         return excel_parser.parse_workbook(file_path)
