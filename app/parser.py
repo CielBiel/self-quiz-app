@@ -35,6 +35,15 @@ RE_TYPE_TAG = re.compile(r"[（(]\s*(单选题?|多选题?|判断题?|简答题?
 # 纯分节序号行：一 / 二 / 五，七（只有序号、不带标题文字）
 RE_ORDINAL = re.compile(r"^[一二三四五六七八九十]+(?:[，,、][一二三四五六七八九十]+)*$")
 
+# 中文序号题干（论述卷库：一. / 二. / 三、 …）；答案段“第一，”为逗号，不会误匹配
+RE_CN_QUESTION = re.compile(r"^([一二三四五六七八九十]+)[.．、]\s*(.+)$")
+# 判断题干句尾对错标记（✔️ 含变体选择符 U+FE0F，一并兼容）
+RE_JUDGE_RIGHT = re.compile(r"[✔✅✓√]\ufe0f?\s*$")
+RE_JUDGE_WRONG = re.compile(r"[❎❌✘✗×]\s*$")
+# 选项内出现的对错符号（兼容旧版 👌 与常见对勾/叉号）
+_RIGHT_MARKS = ["👌", "✔", "✅", "✓", "√"]
+_WRONG_MARKS = ["❎", "❌", "✘", "✗", "×"]
+
 
 def _section_type(title: str) -> str:
     """根据分节标题文字判断题型。"""
@@ -59,6 +68,23 @@ def _normalize_judge(text: str) -> str:
     if t in ("错", "错误", "×", "F", "f", "否"):
         return "错"
     return t
+
+
+def _extract_judge_mark(text: str):
+    """提取判断题干句尾的对错标记。
+    返回 (对/错/None, 去掉标记后的题干)；无标记时答案为 None。
+    """
+    t = text.rstrip()
+    if RE_JUDGE_WRONG.search(t):
+        return "错", RE_JUDGE_WRONG.sub("", t).strip()
+    if RE_JUDGE_RIGHT.search(t):
+        return "对", RE_JUDGE_RIGHT.sub("", t).strip()
+    return None, text
+
+
+def _strip_marks(text: str) -> str:
+    """去掉选项文字里夹带的对错符号。"""
+    return "".join(ch for ch in text if ch not in "".join(_RIGHT_MARKS + _WRONG_MARKS)).strip()
 
 
 def _is_noise_line(line: str) -> bool:
@@ -95,11 +121,22 @@ def parse_paragraphs(ps: List[str]) -> Tuple[List[Dict], List[str]]:
     def close_current():
         nonlocal current
         if current is not None:
-            # 判断题：用选项表情对应的标号回填答案（A→对，B→错）
-            if current["type"] == "judge" and current.get("_correct_label"):
+            # 判断题：题干句尾标记已填答案时保留；否则用选项标号回填（A→对，B→错）
+            if current["type"] == "judge" and not current["answer"] and current.get("_correct_label"):
                 current["answer"] = "对" if current["_correct_label"] == "A" else "错"
             items.append(current)
         current = None
+
+    def new_question(qtype, content):
+        """新建题目字典，并对判断题提取题干句尾对错标记。"""
+        q = {"type": qtype, "content": content, "options": [], "answer": "",
+             "analysis": "", "_in_answer": False}
+        if qtype == "judge":
+            mark, stem = _extract_judge_mark(q["content"])
+            q["content"] = stem
+            if mark:
+                q["answer"] = mark
+        return q
 
     while i < n:
         line = ps[i].strip()
@@ -130,7 +167,7 @@ def parse_paragraphs(ps: List[str]) -> Tuple[List[Dict], List[str]]:
             continue
 
         # 3) 主观题答案标记行：后续段落并入参考答案
-        if RE_ESSAY_MARK.match(line) and current is not None and current["type"] == "essay":
+        if RE_ESSAY_MARK.match(line) and current is not None and current["type"] in ("essay", "blank", "calc"):
             current["_in_answer"] = True
             continue
 
@@ -138,9 +175,8 @@ def parse_paragraphs(ps: List[str]) -> Tuple[List[Dict], List[str]]:
         m_opt = RE_OPTION.match(line)
         if m_opt and current is not None and current["type"] in ("single", "multi", "judge"):
             label = m_opt.group(1)
-            text = m_opt.group(2).strip()
-            is_correct = "👌" in text
-            text = text.replace("👌", "").strip()
+            text = _strip_marks(m_opt.group(2))
+            is_correct = any(m in m_opt.group(2) for m in _RIGHT_MARKS)
             labels = [o["label"] for o in current["options"]]
             if label in labels:
                 # 第二轮重复标号：源文档把两题挤进同一题块，拆成新题；
@@ -164,19 +200,28 @@ def parse_paragraphs(ps: List[str]) -> Tuple[List[Dict], List[str]]:
             current["_has_options"] = True
             continue
 
-        # 5) 旧编号题干 → 关闭上一题，新建
+        # 5) 编号题干 → 关闭上一题新建；主观题下的编号段是答案分点，归入参考答案。
+        #    简答题干以问号结尾，据此与答案分点（编号+冒号/陈述）区分。
         m_q = RE_QUESTION.match(line)
         if m_q:
+            looks_like_stem = bool(re.search(r"[？?]", line))
+            if (current is not None and current["type"] in ("essay", "blank", "calc")
+                    and not looks_like_stem):
+                seg = re.sub(r"^\d+\s*[.．]\s*", "", line).strip()
+                if not _is_noise_line(seg):
+                    current["answer"] = (current["answer"] + "\n" + seg).strip()
+                continue
             close_current()
             pending_split = False
-            current = {
-                "type": qtype,
-                "content": _clean_content(m_q.group(1)),
-                "options": [],
-                "answer": "",
-                "analysis": "",
-                "_in_answer": False,
-            }
+            current = new_question(qtype, _clean_content(m_q.group(1)))
+            continue
+
+        # 5.6) 中文序号题干（论述卷库：一. / 二. …）→ 主观题下收束上一题并新建
+        m_cn = RE_CN_QUESTION.match(line)
+        if m_cn and (current is None or current["type"] in ("essay", "blank", "calc")):
+            close_current()
+            pending_split = False
+            current = new_question(qtype, _clean_content(m_cn.group(2)))
             continue
 
         # 6) 旧格式独立答案行
@@ -197,7 +242,7 @@ def parse_paragraphs(ps: List[str]) -> Tuple[List[Dict], List[str]]:
 
         # 7) 主观题答案正文：题干之后的普通段落一律归入参考答案
         #    （兼容有「参考答案：」标记和无标记两种卷库；主观题没有选项，题干段后即答案段）
-        if current is not None and current["type"] == "essay":
+        if current is not None and current["type"] in ("essay", "blank", "calc"):
             seg = re.sub(r"^(答|参考答案|参考要点)\s*[：:]\s*", "", line).strip()
             # 去掉答案尾部孤立的作答次数噪声，如「……要求。4次」
             seg = re.sub(r"[。！？!?]\s*\d+\s*次\s*$", "。", seg).strip()
@@ -211,24 +256,23 @@ def parse_paragraphs(ps: List[str]) -> Tuple[List[Dict], List[str]]:
         stem = re.sub(r"\s{2,}", " ", stem)
 
         if current is not None and not current.get("_has_options"):
-            # 上一题还没收过选项 → 本段是题干续段（多选跨两段），拼接
-            current["content"] = (current["content"] + " " + stem).strip()
+            if current["type"] in ("essay", "blank", "calc"):
+                # 主观题续段属参考答案，不拼进题干
+                current["answer"] = (current["answer"] + "\n" + stem).strip()
+            else:
+                # 上一题还没收过选项 → 本段是题干续段（多选跨两段），拼接
+                current["content"] = (current["content"] + " " + stem).strip()
         else:
             close_current()
             pending_split = False
-            current = {
-                "type": qtype,
-                "content": stem,
-                "options": [],
-                "answer": "",
-                "analysis": "",
-                "_in_answer": False,
-            }
+            current = new_question(qtype, stem)
 
         if mbr:
             raw_ans = mbr.group(1)
             if current["type"] == "judge":
-                current["answer"] = _normalize_judge(raw_ans)
+                # 题干句尾标记已填答案时不被括号答案覆盖
+                if not current["answer"]:
+                    current["answer"] = _normalize_judge(raw_ans)
             elif current["type"] == "multi":
                 current["answer"] = ",".join(sorted(set(raw_ans)))
             else:
