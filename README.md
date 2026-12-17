@@ -23,20 +23,28 @@
 已入库到 GitHub 的文件：
 
 ```
-quiz-app/
+self-quiz-app/
 ├── app/
 │   ├── main.py          # 后端入口、路由与静态页面托管
 │   ├── database.py       # SQLite 连接与建表
 │   ├── auth.py          # 密码登录与 token 校验
-│   ├── parser.py         # Word 题库解析规则
+│   ├── parser.py        # Word 题库解析规则
 │   ├── importer.py      # 题目入库（含去重）
 │   ├── answer_service.py # 判分与做题记录
 │   └── static/
 │       └── index.html    # 前端单页（登录/题库/答题/背题/答题卡/编辑/设置）
+├── deploy/
+│   ├── self-quiz-app.service  # Linux systemd 常驻服务单元（云服务器）
+│   └── start_server.sh        # Linux 手动前台启动脚本（排错用）
+├── worker/              # Cloudflare Workers + D1 备选形态（见 DEPLOY_CLOUDFLARE.md）
+├── scripts/
+│   └── export_d1_sql.py # 本地题库导出为 D1 种子 SQL
 ├── data/quiz.db         # 数据库文件（运行后生成，不进仓库）
 ├── requirements.txt     # 依赖清单
 ├── run_local.bat        # Windows 局域网监听启动脚本
 ├── MOBILE_GUIDE.md      # 手机连接测试详细教程（命令行步骤 + 报错对照 + 排查）
+├── DEPLOY_SERVER.md     # 国内云服务器部署指南（推荐主用）
+├── DEPLOY_CLOUDFLARE.md # Cloudflare Workers + D1 备选部署指南
 └── import_sample.py     # 命令行导入题库样例脚本
 ```
 
@@ -50,7 +58,7 @@ quiz-app/
    ```
 2. 启动后端（同时托管前端页面）：
    ```
-   cd quiz-app
+   cd self-quiz-app
    python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
    ```
    - Windows 也可直接双击 `run_local.bat`，以局域网监听模式启动。
@@ -89,9 +97,15 @@ quiz-app/
 
 备用：安卓 USB 调试（不依赖 Wi-Fi）。开启 USB 调试后，电脑执行 `adb reverse tcp:8000 tcp:8000`，手机浏览器访问 `http://127.0.0.1:8000`。
 
+## 公网部署（国内手机 / 电脑直连，推荐）
+
+要在外网用手机流量或任意网络访问，把后端部署到一台**国内轻量云服务器**，通过 `http://公网IP:8000` 直连，不需要代理、不需要域名。选型建议、初始化、导入题库、systemd 常驻、安全组放行、备份与排错见 [DEPLOY_SERVER.md](DEPLOY_SERVER.md)。
+
+> Cloudflare Workers + D1 形态（`worker/`）作为备选保留，步骤见 [DEPLOY_CLOUDFLARE.md](DEPLOY_CLOUDFLARE.md)；其默认域名 `*.workers.dev` 在国内网络易被 DNS 污染 / 连接重置，手机无代理时可能打不开，国内直连优先用云服务器方案。
+
 ## 默认登录密码
 
-- 初始密码：`admin123`（哈希存储，后续可在设置中修改）。
+- 初始密码：`admin123`（哈希存储，后续可在设置中修改）。公网部署后请第一时间改密码。
 
 ## 导入题库
 
@@ -124,10 +138,9 @@ quiz-app/
 ## 数据同步说明
 
 做题记录（错题、收藏、进度、正确率）都写入后端数据库。
-手机、电脑访问**同一个后端地址**即可读到一致数据；要在外网多设备使用，需把后端部署到公网（免费托管或云服务器）。
+手机、电脑访问**同一个后端地址**即可读到一致数据；公网使用时，国内云服务器方案见 [DEPLOY_SERVER.md](DEPLOY_SERVER.md)，Cloudflare 备选方案见 [DEPLOY_CLOUDFLARE.md](DEPLOY_CLOUDFLARE.md)。
 
 ## 后续可扩展
 
 - 语音读题（前端语音按钮目前为占位提示）。
 - 其余设置开关（自动跳转、音效、主题、字体）接入后端并持久化；选项乱序开关真正生效。
-- 公网部署：已提供 Cloudflare Workers + D1 云端适配（`worker/`），步骤见 [DEPLOY_CLOUDFLARE.md](DEPLOY_CLOUDFLARE.md)；也可选择 Render / 轻量云服务器等能直接运行 Python+SQLite 的平台。
