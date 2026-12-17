@@ -13,7 +13,7 @@
     {
       "binding": "DB",
       "database_name": "quiz-db",
-      "database_id": "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+      "database_id": "adb16324-c671-4949-9758-a1da2e7c1ed1"
     }
   ]
 }
