@@ -10,3 +10,6 @@ venv/
 # 本地日志与临时文件
 *.log
 .tmp/
+
+# Cloudflare Workers 本地缓存（已弃用该部署方式）
+.wrangler/

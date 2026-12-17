@@ -1,49 +1,76 @@
 # -*- coding: utf-8 -*-
 """
 题库入库：把解析出的题目写入数据库。
-- 新建一个题库（deck），逐题写入 questions 与 options。
+- 支持 Word(.docx) 与 Excel(.xlsx) 两种来源。
+- 同名文档重复上传时，只补入库库里没有的新题；旧题目、错题标记、收藏记录全部保留。
 - 同一题库内题干重复的题目自动跳过（去重）。
 """
-import docx
+from pathlib import Path
 
-from . import database
-from .parser import parse_paragraphs
+from . import database, parser, excel_parser
 
 
-def import_docx(file_path: str, deck_name: str | None = None) -> dict:
+def _parse_source(file_path: str):
+    """按文件后缀分发到对应解析器，返回 (题目列表, 警告列表)。"""
+    suffix = Path(file_path).suffix.lower()
+    if suffix == ".docx":
+        import docx
+        doc = docx.Document(file_path)
+        paragraphs = [p.text for p in doc.paragraphs]
+        return parser.parse_paragraphs(paragraphs)
+    if suffix == ".xlsx":
+        return excel_parser.parse_workbook(file_path)
+    raise ValueError("仅支持 .docx / .xlsx 文件")
+
+
+def import_file(file_path: str, deck_name: str | None = None, source_name: str | None = None) -> dict:
     """
-    解析 Word 文档并入库。
-    :param file_path: docx 文件路径
+    解析文档并入库。
+    :param file_path: 本地临时文件路径（.docx / .xlsx）
     :param deck_name: 题库名称，为空则用文件名
+    :param source_name: 原始上传文件名；为空则取临时文件名
     :return: 导入结果统计与警告
     """
-    # 1. 解析文档
-    doc = docx.Document(file_path)
-    paragraphs = [p.text for p in doc.paragraphs]
-    items, warnings = parse_paragraphs(paragraphs)
+    items, warnings = _parse_source(file_path)
 
-    # 2. 连接数据库并建题库
+    # 来源文件名（去掉目录），用于判断是否为同一套题库的重复上传
+    source = source_name or Path(file_path).name
     conn = database.get_conn()
-    source = file_path.split("/")[-1].split("\\")[-1]
-    name = deck_name or source.rsplit(".", 1)[0]
 
-    cur = conn.execute("INSERT INTO decks(name, source) VALUES(?, ?)", (name, source))
-    deck_id = cur.lastrowid
+    # 同名文档已存在 → 在原题库内补缺；否则新建题库
+    existing = conn.execute(
+        "SELECT * FROM decks WHERE source = ?", (source,)
+    ).fetchone()
+    if existing:
+        deck_id = existing["id"]
+        name = existing["name"]
+    else:
+        name = deck_name or source.rsplit(".", 1)[0]
+        cur = conn.execute(
+            "INSERT INTO decks(name, source) VALUES(?, ?)", (name, source)
+        )
+        deck_id = cur.lastrowid
+
+    # 题库内已有题干集合，用于跨次去重
+    existing_contents = {
+        r["content"] for r in conn.execute(
+            "SELECT content FROM questions WHERE deck_id = ?", (deck_id,)
+        )
+    }
+    order_row = conn.execute(
+        "SELECT COALESCE(MAX(order_no), 0) AS max_no FROM questions WHERE deck_id = ?",
+        (deck_id,),
+    ).fetchone()
+    order_no = order_row["max_no"]
 
     imported = 0
     skipped = 0
-    order_no = 0
 
     for it in items:
-        # 去重：同题库下题干完全一致则跳过；空题干（拆出的待补全题）不参与去重
-        if it["content"]:
-            dup = conn.execute(
-                "SELECT 1 FROM questions WHERE deck_id = ? AND content = ?",
-                (deck_id, it["content"]),
-            ).fetchone()
-            if dup:
-                skipped += 1
-                continue
+        # 题干重复（含本次已入库的）跳过；空题干不参与去重
+        if it["content"] and it["content"] in existing_contents:
+            skipped += 1
+            continue
 
         order_no += 1
         cur_q = conn.execute(
@@ -51,26 +78,38 @@ def import_docx(file_path: str, deck_name: str | None = None) -> dict:
             INSERT INTO questions (deck_id, type, content, answer, analysis, order_no)
             VALUES (?, ?, ?, ?, ?, ?)
             """,
-            (deck_id, it["type"], it["content"], it["answer"], it["analysis"], order_no),
+            (deck_id, it["type"], it["content"], it["answer"], it.get("analysis", ""), order_no),
         )
         question_id = cur_q.lastrowid
 
-        # 写入选项（判断、简答无选项）
         for opt in it["options"]:
             conn.execute(
                 "INSERT INTO options (question_id, label, text) VALUES (?, ?, ?)",
                 (question_id, opt["label"], opt["text"]),
             )
+        existing_contents.add(it["content"])
         imported += 1
 
+    # 刷新题库更新时间
+    conn.execute(
+        "UPDATE decks SET updated_at = datetime('now','localtime') WHERE id = ?",
+        (deck_id,),
+    )
     conn.commit()
     conn.close()
 
     return {
         "deck_id": deck_id,
         "name": name,
+        "source": source,
         "parsed": len(items),
         "imported": imported,
         "skipped_duplicate": skipped,
+        "existing": len(existing_contents),
         "warnings": warnings,
     }
+
+
+def import_docx(file_path: str, deck_name: str | None = None) -> dict:
+    """兼容旧调用：导入 Word 文档。"""
+    return import_file(file_path, deck_name=deck_name)

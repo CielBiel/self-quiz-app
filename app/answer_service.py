@@ -12,8 +12,9 @@ def grade(qtype: str, user_answer: str, correct_answer: str):
     判分。
     :return: True 答对 / False 答错 / None 主观题不判分
     """
-    if qtype == "essay":
-        return None  # 简答论述需自行对照参考答案，不自动判分
+    # 主观题（简答/论述、填空、计算）需自行对照参考答案，不自动判分
+    if qtype in ("essay", "blank", "calc"):
+        return None
 
     user = (user_answer or "").strip()
     correct = (correct_answer or "").strip()

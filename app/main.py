@@ -68,8 +68,16 @@ class LoginBody(BaseModel):
     password: str
 
 
+# 允许的题型：single 单选 / multi 多选 / judge 判断 / blank 填空 / calc 计算 / essay 简答·问答
+QUESTION_TYPES = ("single", "multi", "judge", "blank", "calc", "essay")
+
+
 class AnswerBody(BaseModel):
     answer: str
+
+
+class DeckCreateBody(BaseModel):
+    name: str
 
 
 class OptionIn(BaseModel):
@@ -112,6 +120,20 @@ def list_decks():
     ).fetchall()
     conn.close()
     return [dict(r) for r in rows]
+
+
+@app.post("/api/decks", dependencies=[Depends(auth.require_auth)])
+def create_deck(body: DeckCreateBody):
+    """新建一个空白题库，返回题库 id 与名称。"""
+    name = body.name.strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="题库名称不能为空")
+    conn = database.get_conn()
+    cur = conn.execute("INSERT INTO decks(name, source) VALUES(?, ?)", (name, ""))
+    deck_id = cur.lastrowid
+    conn.commit()
+    conn.close()
+    return {"id": deck_id, "name": name}
 
 
 def _load_question(q) -> dict:
@@ -183,7 +205,7 @@ def get_question(question_id: int):
 @app.put("/api/questions/{question_id}", dependencies=[Depends(auth.require_auth)])
 def update_question(question_id: int, body: QuestionEditBody):
     """保存题目编辑：更新题型/题干/答案/解析，并整体替换选项。"""
-    if body.type not in ("single", "multi", "judge", "essay"):
+    if body.type not in QUESTION_TYPES:
         raise HTTPException(status_code=400, detail="题型不合法")
 
     conn = database.get_conn()
@@ -227,6 +249,55 @@ def delete_question(question_id: int):
     conn.commit()
     conn.close()
     return {"ok": True}
+
+
+@app.post("/api/decks/{deck_id}/questions", dependencies=[Depends(auth.require_auth)])
+def add_question(deck_id: int, body: QuestionEditBody):
+    """在指定题库下手动新增一道题（题型/题干/选项/答案/解析）。"""
+    if body.type not in QUESTION_TYPES:
+        raise HTTPException(status_code=400, detail="题型不合法")
+
+    conn = database.get_conn()
+    deck = conn.execute("SELECT id FROM decks WHERE id=?", (deck_id,)).fetchone()
+    if not deck:
+        conn.close()
+        raise HTTPException(status_code=404, detail="题库不存在")
+
+    content = body.content.strip()
+    if not content:
+        conn.close()
+        raise HTTPException(status_code=400, detail="题干不能为空")
+
+    answer = body.answer.strip()
+    if body.type == "multi":
+        # 多选答案归一为字母去重、逗号分隔
+        answer = ",".join(sorted(set(ch for ch in answer if ch.isalpha())))
+    if body.type == "judge" and answer not in ("对", "错"):
+        conn.close()
+        raise HTTPException(status_code=400, detail="判断题答案须为 对/错")
+
+    order_row = conn.execute(
+        "SELECT COALESCE(MAX(order_no), 0) AS max_no FROM questions WHERE deck_id = ?",
+        (deck_id,),
+    ).fetchone()
+    order_no = order_row["max_no"]
+
+    cur = conn.execute(
+        """
+        INSERT INTO questions (deck_id, type, content, answer, analysis, order_no)
+        VALUES (?, ?, ?, ?, ?, ?)
+        """,
+        (deck_id, body.type, content, answer, body.analysis.strip(), order_no + 1),
+    )
+    question_id = cur.lastrowid
+    for opt in body.options:
+        conn.execute(
+            "INSERT INTO options (question_id, label, text) VALUES (?, ?, ?)",
+            (question_id, opt.label.strip(), opt.text.strip()),
+        )
+    conn.commit()
+    conn.close()
+    return {"id": question_id}
 
 
 # ---------- 答题与记录 ----------
@@ -289,7 +360,7 @@ def deck_stats(deck_id: int):
     ).fetchall()
     conn.close()
 
-    by_type = {"single": 0, "multi": 0, "judge": 0, "essay": 0}
+    by_type = {"single": 0, "multi": 0, "judge": 0, "blank": 0, "calc": 0, "essay": 0}
     for r in rows:
         by_type[r["type"]] = r["n"]
     return {
@@ -348,16 +419,37 @@ def change_password(body: ChangePwdBody):
 # ---------- 上传导入 ----------
 @app.post("/api/import", dependencies=[Depends(auth.require_auth)])
 async def upload_import(file: UploadFile = File(...)):
-    """上传 Word 题库并解析入库。"""
-    suffix = Path(file.filename or "quiz.docx").suffix
+    """上传 Word/Excel 题库并解析入库（同名文档只补新增题）。"""
+    suffix = Path(file.filename or "quiz.xlsx").suffix.lower()
+    if suffix not in (".docx", ".xlsx"):
+        raise HTTPException(status_code=400, detail="仅支持 Word(.docx) 与 Excel(.xlsx) 文件")
     with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
         tmp.write(await file.read())
         tmp_path = tmp.name
     try:
-        result = importer.import_docx(tmp_path)
+        result = importer.import_file(tmp_path, source_name=file.filename)
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"导入失败：{e}")
     return result
+
+
+@app.get("/api/import/template.xlsx", dependencies=[Depends(auth.require_auth)])
+def download_import_template():
+    """下载 Excel 题库模板（含表头与两行示例）。"""
+    import openpyxl
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "题库"
+    ws.append(["题型", "题号", "题目（题干）", "选项A", "选项B", "选项C", "选项D", "答案", "解析"])
+    ws.append(["单项选择题", "1", "示例：从待测物料中取得试样的根本目的是？",
+               "数量最多的试样", "能代表平均组成的试样", "外观最好的试样", "便于保存的试样", "B", ""])
+    ws.append(["填空题", "1", "示例：采样的目的是取得能代表原始物料____的试样。",
+               "", "", "", "", "平均组成", ""])
+    tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".xlsx")
+    wb.save(tmp.name)
+    tmp.close()
+    return FileResponse(tmp.name, filename="题库模板.xlsx")
 
 
 # ---------- 前端页面 ----------
