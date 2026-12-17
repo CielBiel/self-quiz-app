@@ -385,6 +385,16 @@
       </div>
       <div class="set-row">字体大小<div class="seg"><span>小号</span><span class="on">标准</span><span>大号</span></div></div>
     </div>
+    <div class="set-group">
+      <div style="padding:16px;">
+        <div style="font-weight:600;margin-bottom:4px;">修改登录密码</div>
+        <div class="field"><label>旧密码</label><input type="password" id="pwd-old" placeholder="请输入当前密码"></div>
+        <div class="field"><label>新密码（至少 6 位）</label><input type="password" id="pwd-new" placeholder="设置新密码"></div>
+        <div class="field"><label>确认新密码</label><input type="password" id="pwd-new2" placeholder="再次输入新密码"></div>
+        <button class="btn primary" onclick="changePassword()">保存密码</button>
+        <div class="err" id="pwd-msg"></div>
+      </div>
+    </div>
   </div>
 
   <!-- ===== 模拟考试 · 设置 ===== -->
@@ -1162,6 +1172,25 @@ function stepWrongStreak(delta) {
     method: "PUT", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ key: "wrong_remove_streak", value: String(n) })
   });
+}
+
+/* 修改登录密码：前端校验非空与两次一致，再调用后端改密接口 */
+async function changePassword() {
+  const old = document.getElementById("pwd-old").value;
+  const nw = document.getElementById("pwd-new").value;
+  const nw2 = document.getElementById("pwd-new2").value;
+  const msg = document.getElementById("pwd-msg");
+  if (!old || !nw || !nw2) { msg.textContent = "请填写完整"; return; }
+  if (nw.length < 6) { msg.textContent = "新密码至少 6 位"; return; }
+  if (nw !== nw2) { msg.textContent = "两次输入的新密码不一致"; return; }
+  try {
+    await api("/api/settings/password", {
+      method: "PUT", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ old_password: old, new_password: nw })
+    });
+    msg.textContent = "已更新，下次登录请用新密码";
+    ["pwd-old", "pwd-new", "pwd-new2"].forEach(i => document.getElementById(i).value = "");
+  } catch (e) { msg.textContent = e.message; }
 }
 
 function goSettings() { loadSettings(); go("view-settings"); }

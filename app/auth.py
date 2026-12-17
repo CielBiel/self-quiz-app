@@ -72,6 +72,24 @@ def verify_login(password: str) -> bool:
     return verify_password(password, row["value"])
 
 
+def change_password(old_password: str, new_password: str) -> None:
+    """校验旧密码后更新为新密码；不满足条件时抛 ValueError，由接口层转成 400。"""
+    new_password = (new_password or "").strip()
+    if len(new_password) < 6:
+        raise ValueError("新密码长度不能少于 6 位")
+    conn = get_conn()
+    row = conn.execute("SELECT value FROM settings WHERE key=?", (SETTING_KEY_PWD,)).fetchone()
+    if not row or not verify_password(old_password, row["value"]):
+        conn.close()
+        raise ValueError("旧密码错误")
+    conn.execute(
+        "UPDATE settings SET value=? WHERE key=?",
+        (hash_password(new_password), SETTING_KEY_PWD),
+    )
+    conn.commit()
+    conn.close()
+
+
 def create_token() -> str:
     """登录成功后生成签名 token。"""
     secret = _get_secret()

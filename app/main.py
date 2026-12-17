@@ -318,6 +318,11 @@ class SettingBody(BaseModel):
     value: str
 
 
+class ChangePwdBody(BaseModel):
+    old_password: str
+    new_password: str
+
+
 @app.put("/api/settings", dependencies=[Depends(auth.require_auth)])
 def save_setting(body: SettingBody):
     conn = database.get_conn()
@@ -327,6 +332,16 @@ def save_setting(body: SettingBody):
     )
     conn.commit()
     conn.close()
+    return {"ok": True}
+
+
+@app.put("/api/settings/password", dependencies=[Depends(auth.require_auth)])
+def change_password(body: ChangePwdBody):
+    """修改登录密码：先校验旧密码，通过后写入新密码哈希。"""
+    try:
+        auth.change_password(body.old_password, body.new_password)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     return {"ok": True}
 
 
