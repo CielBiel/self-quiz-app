@@ -744,7 +744,15 @@ async function api(path, options = {}) {
     headers["Content-Type"] = "application/json";
   }
   const resp = await fetch(path, { ...options, headers });
-  if (resp.status === 401) { location.reload(); }
+  if (resp.status === 401) {
+    // 登录态失效：清除本地凭证并回到登录页，不再整页刷新，避免反复重载闪烁
+    localStorage.removeItem("token");
+    localStorage.removeItem("username");
+    state.token = "";
+    state.username = "";
+    go("view-login");
+    throw new Error("登录已失效，请重新登录");
+  }
   if (!resp.ok) {
     // 统一把后端 detail（字符串/数组/对象）转成可读字符串，避免界面显示 [object Object]
     let msg = "请求失败";
@@ -2189,7 +2197,14 @@ bindSwipe();
   const doneBtn = document.getElementById("deck-done-btn");
   if (doneBtn) doneBtn.addEventListener("click", () => exitEdit());
   if (!state.token) { go("view-login"); return; }
-  try { await goHome(); } catch (e) { go("view-login"); }
+  try { await goHome(); } catch (e) {
+    // 凭证失效或拉取失败：清掉残留登录态，安静停在登录页
+    localStorage.removeItem("token");
+    localStorage.removeItem("username");
+    state.token = "";
+    state.username = "";
+    go("view-login");
+  }
 })();
 </script>
 </body>
