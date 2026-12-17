@@ -4,6 +4,5 @@ uvicorn
 pydantic
 python-multipart
 
-# 题库导入解析
+# 题库 Word 导入解析
 python-docx
-openpyxl
