@@ -114,6 +114,16 @@
   .pending-tip{margin:0 16px;padding:12px 14px;border-radius:12px;background:#fef3c7;color:#92400e;font-size:13px;line-height:1.6;}
   .pending-tip.admin{background:var(--primary-soft);color:var(--primary);}
   .profile-actions{display:flex;flex-direction:column;gap:10px;margin:16px;}
+  /* 我的页操作白卡片（整行：左图标色块 + 标题/副标题） */
+  .menu-list{display:flex;flex-direction:column;gap:10px;margin:16px;}
+  .menu-card{background:var(--card);border-radius:var(--radius);padding:14px 16px;display:flex;align-items:center;gap:12px;cursor:pointer;}
+  .menu-card .mc-icon{width:40px;height:40px;border-radius:12px;background:var(--primary-soft);color:var(--primary);display:flex;align-items:center;justify-content:center;flex-shrink:0;}
+  .menu-card .mc-main{flex:1;min-width:0;}
+  .menu-card .mc-t{font-size:15px;font-weight:600;color:var(--text);}
+  .menu-card .mc-s{font-size:12px;color:var(--sub);margin-top:2px;}
+  .menu-card .mc-icon svg{width:22px;height:22px;}
+  .menu-card.danger .mc-icon{background:var(--red-soft);color:var(--red);}
+  .menu-card.danger .mc-t{color:var(--red);}
   .req-card{display:flex;align-items:center;gap:12px;padding:14px 16px;margin-bottom:10px;background:var(--card);border-radius:var(--radius);}
   .req-card .req-main{flex:1;min-width:0;}
   .req-card .req-title{font-size:15px;font-weight:600;}
@@ -237,7 +247,8 @@
   /* ===== 底部导航 ===== */
   .bottom-nav{position:fixed;left:0;right:0;bottom:0;z-index:200;display:flex;align-items:center;background:var(--card);border-top:1px solid var(--line);padding:8px 4px calc(8px + env(safe-area-inset-bottom));max-width:640px;margin:0 auto;}
   .bn-item{flex:1;display:flex;flex-direction:column;align-items:center;gap:2px;cursor:pointer;color:var(--sub);}
-  .bn-item .bn-ic{font-size:22px;line-height:1;}
+  .bn-item .bn-ic{display:flex;align-items:center;justify-content:center;line-height:1;}
+  .bn-item .bn-ic svg{width:22px;height:22px;}
   .bn-item .bn-tx{font-size:11px;}
   .bn-item.on{color:var(--primary);}
 
@@ -656,14 +667,24 @@
         </div>
       </div>
     </div>
-    <div class="profile-actions">
-      <input type="file" id="avatar-file" accept="image/jpeg,image/png" style="display:none" onchange="onAvatarPick()">
-      <button class="btn outline" onclick="document.getElementById('avatar-file').click()">更换头像</button>
-      <button class="btn outline" onclick="openNicknameDialog()">修改昵称</button>
-      <button class="btn outline" onclick="goSettings()">⚙️ 设置与隐私</button>
-    </div>
-    <div class="section">
-      <button class="btn outline" style="color:var(--red);" onclick="logout()">退出登录</button>
+    <input type="file" id="avatar-file" accept="image/jpeg,image/png" style="display:none" onchange="onAvatarPick()">
+    <div class="menu-list">
+      <div class="menu-card" onclick="document.getElementById('avatar-file').click()">
+        <div class="mc-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></svg></div>
+        <div class="mc-main"><div class="mc-t">更换头像</div><div class="mc-s">上传本地图片</div></div>
+      </div>
+      <div class="menu-card" onclick="openNicknameDialog()">
+        <div class="mc-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"/></svg></div>
+        <div class="mc-main"><div class="mc-t">修改昵称</div><div class="mc-s">修改对外显示名</div></div>
+      </div>
+      <div class="menu-card" onclick="goSettings()">
+        <div class="mc-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72l.25.43a2 2 0 0 1 0 2l-.25.43a2 2 0 0 1-1 1.72l-.15.1a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.73l-.25-.43a2 2 0 0 1 0-2l.25-.43a2 2 0 0 1 1-1.73l.15-.1a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/></svg></div>
+        <div class="mc-main"><div class="mc-t">设置与隐私</div><div class="mc-s">偏好 / 主题 / 公开范围</div></div>
+      </div>
+      <div class="menu-card danger" onclick="logout()">
+        <div class="mc-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg></div>
+        <div class="mc-main"><div class="mc-t">退出登录</div><div class="mc-s">退出当前账号</div></div>
+      </div>
     </div>
   </div>
 
@@ -970,11 +991,11 @@
 
 <!-- ===== 底部主导航（仅主标签页显示） ===== -->
 <nav class="bottom-nav" id="bottom-nav">
-  <div class="bn-item" data-tab="view-home" onclick="goTab('view-home')"><div class="bn-ic">🏠</div><div class="bn-tx">首页</div></div>
-  <div class="bn-item" data-tab="view-decks" onclick="goTab('view-decks')"><div class="bn-ic">📚</div><div class="bn-tx">题库</div></div>
-  <div class="bn-item" data-tab="view-exams" onclick="goTab('view-exams')"><div class="bn-ic">✅</div><div class="bn-tx">考试</div></div>
-  <div class="bn-item" data-tab="view-friends" onclick="goTab('view-friends')"><div class="bn-ic">👥</div><div class="bn-tx">好友</div></div>
-  <div class="bn-item" data-tab="view-profile" onclick="goTab('view-profile')"><div class="bn-ic">👤</div><div class="bn-tx">我的</div></div>
+  <div class="bn-item" data-tab="view-home" onclick="goTab('view-home')"><div class="bn-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg></div><div class="bn-tx">首页</div></div>
+  <div class="bn-item" data-tab="view-decks" onclick="goTab('view-decks')"><div class="bn-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg></div><div class="bn-tx">题库</div></div>
+  <div class="bn-item" data-tab="view-exams" onclick="goTab('view-exams')"><div class="bn-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg></div><div class="bn-tx">考试</div></div>
+  <div class="bn-item" data-tab="view-friends" onclick="goTab('view-friends')"><div class="bn-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></div><div class="bn-tx">好友</div></div>
+  <div class="bn-item" data-tab="view-profile" onclick="goTab('view-profile')"><div class="bn-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg></div><div class="bn-tx">我的</div></div>
 </nav>
 
 <script>
