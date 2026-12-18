@@ -156,7 +156,12 @@ def delete_user(uid: int) -> None:
 
 def change_password(uid: int, old_password: str, new_password: str) -> None:
     """校验旧密码后更新为新密码；不满足条件抛 ValueError，由接口层转成 400。"""
+    old_password = old_password or ""
     new_password = (new_password or "").strip()
+    if not old_password:
+        raise ValueError("旧密码不能为空")
+    if not new_password:
+        raise ValueError("新密码不能为空")
     if len(new_password) < 6:
         raise ValueError("新密码长度不能少于 6 位")
     conn = get_conn()
@@ -164,6 +169,9 @@ def change_password(uid: int, old_password: str, new_password: str) -> None:
     if not r or not verify_password(old_password, r["password_hash"]):
         conn.close()
         raise ValueError("旧密码错误")
+    if new_password == old_password.strip():
+        conn.close()
+        raise ValueError("新密码不能与旧密码相同")
     conn.execute("UPDATE users SET password_hash=? WHERE id=?", (hash_password(new_password), uid))
     conn.commit()
     conn.close()

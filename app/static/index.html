@@ -2496,15 +2496,18 @@ function stepWrongStreak(delta) {
   });
 }
 
-/* 修改登录密码：前端校验非空与两次一致，再调用后端改密接口 */
+/* 修改登录密码：前端先校验非空、长度、两次一致、新旧不同，再调用后端改密接口 */
 async function changePassword() {
   const old = document.getElementById("pwd-old").value;
-  const nw = document.getElementById("pwd-new").value;
-  const nw2 = document.getElementById("pwd-new2").value;
+  const nw = document.getElementById("pwd-new").value.trim();
+  const nw2 = document.getElementById("pwd-new2").value.trim();
   const msg = document.getElementById("pwd-msg");
-  if (!old || !nw || !nw2) { msg.textContent = "请填写完整"; return; }
+  if (!old) { msg.textContent = "旧密码不能为空"; return; }
+  if (!nw) { msg.textContent = "新密码不能为空"; return; }
+  if (!nw2) { msg.textContent = "请再次输入新密码"; return; }
   if (nw.length < 6) { msg.textContent = "新密码至少 6 位"; return; }
   if (nw !== nw2) { msg.textContent = "两次输入的新密码不一致"; return; }
+  if (nw === old.trim()) { msg.textContent = "新密码不能与旧密码相同"; return; }
   try {
     await api("/api/settings/password", {
       method: "PUT", headers: { "Content-Type": "application/json" },
