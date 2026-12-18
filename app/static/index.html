@@ -711,7 +711,7 @@
     <div class="set-group">
       <div class="set-row">答对自动跳到下一题<div class="switch on" id="sw-autonext" onclick="toggleAutoNext()"></div></div>
       <div class="set-row">选项乱序<div class="switch on" id="sw-shuffle" onclick="toggleShuffle()"></div></div>
-      <div class="set-row">答题音效<div class="switch" id="sw-sound"></div></div>
+      <div class="set-row">答题音效<div class="switch" id="sw-sound" onclick="toggleSound()"></div></div>
       <div class="set-row">
         <div><div>连续做对几次，自动移出错题</div><div class="sub">0 表示答对也不移除</div></div>
         <div class="stepper">
@@ -1020,6 +1020,7 @@ const state = {
   wrongStreak: 3,  // 连续答对几次自动移出错题本（0=不移除）
   autoNext: true,      // 答对后自动跳下一题
   shuffleOptions: true,// 选项乱序（练习与考试统一生效）
+  soundOn: false,      // 答题音效：答对/答错提示音，默认关闭
   theme: "day",        // 主题：day 日间 / night 夜间 / eyebrow 护眼
   fontSize: "md",      // 字号：sm 小号 / md 标准 / lg 大号
   qtype: null,     // 当前练习限定的题型（错题分组进入时使用）
@@ -1867,9 +1868,11 @@ async function submitAnswer(label) {
   if (result.correct === false) {
     state.wrongCount++;
     state.sessionResults[q.id] = "wrong";
+    playFeedback(false);
   } else if (result.correct === true) {
     state.correctCount++;
     state.sessionResults[q.id] = "correct";
+    playFeedback(true);
   }
 
   // 记录本轮作答结果，供切题回来恢复并锁定；主观题不判分则不记录
@@ -2296,6 +2299,56 @@ function saveSetting(key, value) {
   });
 }
 
+/* ================= 答题音效（Web Audio 合成，无需音频文件） ================= */
+let audioCtx = null;
+
+/* 懒创建并恢复音频上下文；首次播放由用户点击触发，规避浏览器自动播放限制 */
+function getAudioCtx() {
+  if (!audioCtx) {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return null;
+    audioCtx = new AC();
+  }
+  if (audioCtx.state === "suspended") audioCtx.resume();
+  return audioCtx;
+}
+
+/* 播放单个音调：freq 频率、delay 延迟秒、dur 时长秒、type 波形、vol 音量 */
+function playTone(freq, delay, dur, type, vol) {
+  const ctx = getAudioCtx();
+  if (!ctx) return;
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = type;
+  osc.frequency.value = freq;
+  const t = ctx.currentTime + delay;
+  gain.gain.setValueAtTime(0.0001, t);
+  gain.gain.exponentialRampToValueAtTime(vol, t + 0.015);
+  gain.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  osc.connect(gain);
+  gain.connect(ctx.destination);
+  osc.start(t);
+  osc.stop(t + dur + 0.02);
+}
+
+/* 答对：清脆上扬两音 */
+function playCorrect() {
+  playTone(659.25, 0, 0.12, "triangle", 0.22);
+  playTone(880.0, 0.09, 0.14, "triangle", 0.22);
+}
+
+/* 答错：低沉短促两音 */
+function playWrong() {
+  playTone(196.0, 0, 0.18, "sawtooth", 0.16);
+  playTone(155.56, 0.05, 0.2, "sawtooth", 0.14);
+}
+
+/* 按判分结果播放对应音效；开关关闭时不响 */
+function playFeedback(correct) {
+  if (!state.soundOn) return;
+  if (correct) playCorrect(); else playWrong();
+}
+
 /* 应用主题：在 <html> 上挂主题类，CSS 变量随之覆盖 */
 function applyTheme() {
   const root = document.documentElement;
@@ -2319,6 +2372,8 @@ function syncSettingUI() {
   if (autonext) autonext.classList.toggle("on", state.autoNext);
   const shuffle = document.getElementById("sw-shuffle");
   if (shuffle) shuffle.classList.toggle("on", state.shuffleOptions);
+  const sound = document.getElementById("sw-sound");
+  if (sound) sound.classList.toggle("on", state.soundOn);
   document.querySelectorAll("#seg-theme span").forEach(el =>
     el.classList.toggle("on", el.dataset.theme === state.theme));
   document.querySelectorAll("#seg-fs span").forEach(el =>
@@ -2361,6 +2416,7 @@ async function loadSettings() {
     // 行为开关：未存过时默认开启（"0" 视为关闭）
     state.autoNext = s.auto_next !== "0";
     state.shuffleOptions = s.shuffle_options !== "0";
+    state.soundOn = s.sound === "1";  // 未设置时默认关闭
     // 主题与字号：非法值回退默认
     state.theme = ["day", "night", "eyebrow"].includes(s.theme) ? s.theme : "day";
     state.fontSize = ["sm", "md", "lg"].includes(s.font_size) ? s.font_size : "md";
@@ -2388,6 +2444,13 @@ function toggleShuffle() {
   state.shuffleOptions = !state.shuffleOptions;
   saveSetting("shuffle_options", state.shuffleOptions ? "1" : "0");
   syncSettingUI();
+}
+
+function toggleSound() {
+  state.soundOn = !state.soundOn;
+  saveSetting("sound", state.soundOn ? "1" : "0");
+  syncSettingUI();
+  if (state.soundOn) playCorrect();  // 打开时试听一声提示音
 }
 
 function setTheme(theme) {
