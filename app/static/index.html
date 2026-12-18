@@ -33,6 +33,9 @@
   .btn.primary{background:var(--primary);color:#fff;}
   .btn.ghost{background:#eef1f6;color:var(--primary);}
   .btn.outline{background:#fff;color:var(--primary);border:1.5px solid var(--primary);}
+  /* 返回拦截提示浮层：底部居中，淡入淡出 */
+  .guard-toast{position:fixed;left:50%;bottom:120px;transform:translateX(-50%) translateY(16px);background:rgba(31,41,55,.92);color:#fff;padding:12px 20px;border-radius:12px;font-size:14px;opacity:0;pointer-events:none;transition:opacity .25s,transform .25s;z-index:999;max-width:80%;text-align:center;}
+  .guard-toast.show{opacity:1;transform:translateX(-50%) translateY(0);}
 
   /* ===== 登录页 ===== */
   #view-login .box{padding:60px 24px;}
@@ -678,6 +681,9 @@
     </div>
   </div>
 
+<!-- 返回拦截提示浮层 -->
+<div class="guard-toast" id="guard-toast"></div>
+
 </div>
 
 <script>
@@ -700,6 +706,9 @@ const state = {
   stats: null,     // 错题/收藏数量统计
   sessionResults: {},  // 本轮作答覆盖层：{题目id: 'correct'|'wrong'}，仅用于答题卡本轮上色，不写后端
   answers: {},         // 本轮每题作答记录：{题目id: {answer, correct, times, accuracy, streak, is_wrong}}，用于切题回来恢复结果并锁定
+  guardArmed: false,   // 返回拦截：是否已处于“再按一次退出”的待确认状态
+  guardTime: 0,        // 第一次按返回的时间戳，用于二次确认超时复位
+  guardToastTimer: null, // 提示浮层自动隐藏定时器
 };
 
 const TYPE_LABEL = { single: "单选", multi: "多选", judge: "判断", blank: "填空", calc: "计算", essay: "问答" };
@@ -770,11 +779,61 @@ async function api(path, options = {}) {
 }
 
 /* ================= 视图切换 ================= */
+/* 当前是否处于需要拦截系统返回的页面：练习答题页 / 考试答题页 */
+function isGuardView() {
+  return document.getElementById("view-quiz").classList.contains("active") ||
+         document.getElementById("view-exam-quiz").classList.contains("active");
+}
+
 function go(id) {
+  const wasGuard = isGuardView();
   document.querySelectorAll(".view").forEach(v => v.classList.remove("active"));
   document.getElementById(id).classList.add("active");
   window.scrollTo(0, 0);
+  const nowGuard = isGuardView();
+  // 从其他页面进入答题/考试页时压一条占位历史，供返回拦截；答题页内切题不重复压栈
+  if (nowGuard && !wasGuard) history.pushState({ quizGuard: true }, "");
+  // 离开答题页即解除“再按一次退出”的待确认状态
+  if (!nowGuard) state.guardArmed = false;
 }
+
+/* ================= 返回键二次确认拦截 ================= */
+/* 弹出底部提示浮层，1.8 秒后自动隐藏 */
+function showGuardToast(msg) {
+  const t = document.getElementById("guard-toast");
+  t.textContent = msg;
+  t.classList.add("show");
+  clearTimeout(state.guardToastTimer);
+  state.guardToastTimer = setTimeout(() => t.classList.remove("show"), 1800);
+}
+
+/* 退出答题/考试回到题库宫格；考试页先清理计时器 */
+function leaveQuizToDeck() {
+  if (document.getElementById("view-exam-quiz").classList.contains("active") && exam.timerId) {
+    clearInterval(exam.timerId);
+    exam.timerId = null;
+  }
+  goDeck();
+}
+
+/* 监听系统/浏览器返回：仅在答题/考试页拦截；第一次提示，第二次退回题库宫格 */
+function onGuardPopState() {
+  if (!isGuardView()) return;  // 非拦截页放行，不干预历史
+  const now = Date.now();
+  // 首次按返回，或距上次已超过 3 秒（视为重新进入首次提示）
+  if (!state.guardArmed || now - state.guardTime > 3000) {
+    // 第一次：拦截并补回占位历史，提示再按一次
+    state.guardArmed = true;
+    state.guardTime = now;
+    history.pushState({ quizGuard: true }, "");
+    showGuardToast("再按一次返回退出练习");
+  } else {
+    // 第二次：确认退出，回到题库宫格
+    state.guardArmed = false;
+    leaveQuizToDeck();
+  }
+}
+window.addEventListener("popstate", onGuardPopState);
 
 /* ================= 登录 ================= */
 async function doLogin() {
