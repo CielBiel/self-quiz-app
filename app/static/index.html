@@ -106,6 +106,8 @@
   .avatar-circle img{width:100%;height:100%;object-fit:cover;}
   .avatar-circle.sm{width:40px;height:40px;font-size:19px;}
   .avatar-circle.sm img{width:100%;height:100%;object-fit:cover;}
+  .avatar-circle.md{width:64px;height:64px;font-size:28px;}
+  .avatar-circle.md img{width:100%;height:100%;object-fit:cover;}
   .profile-hero .ph-main{flex:1;min-width:0;}
   .profile-hero .ph-name{font-size:19px;font-weight:700;display:flex;align-items:center;gap:8px;flex-wrap:wrap;}
   .profile-hero .ph-sub{font-size:13px;color:var(--sub);margin-top:4px;}
@@ -445,7 +447,7 @@
     </div>
     <div class="section">
       <div class="friend-row" style="padding:18px 16px;">
-        <div class="pic" id="up-avatar">👤</div>
+        <div class="avatar-circle md" id="up-avatar">👤</div>
         <div class="fr-main">
           <div class="fr-name" id="up-name">—</div>
           <div class="fr-meta" id="up-sub">—</div>
@@ -2489,7 +2491,7 @@ async function loadFriends() {
     }
     box.innerHTML = friends.map(f => `
       <div class="friend-row">
-        <div class="pic" onclick="openUserProfile(${f.id})">${f.avatar ? `<img src="${avatarUrl(f.avatar)}" alt="头像">` : "👤"}</div>
+        <div class="avatar-circle sm" onclick="openUserProfile(${f.id})">${f.avatar ? `<img src="${avatarUrl(f.avatar)}" alt="头像">` : "👤"}</div>
         <div class="fr-main" onclick="openUserProfile(${f.id})">
           <div class="fr-name">${escapeHtml(f.nickname || f.username)}</div>
           <div class="fr-meta">${escapeHtml(f.username)}</div>
@@ -2514,7 +2516,7 @@ async function loadFriendRequests() {
     wrap.style.display = "";
     box.innerHTML = reqs.map(r => `
       <div class="friend-row">
-        <div class="pic">${r.avatar ? `<img src="${avatarUrl(r.avatar)}" alt="头像">` : "👤"}</div>
+        <div class="avatar-circle sm">${r.avatar ? `<img src="${avatarUrl(r.avatar)}" alt="头像">` : "👤"}</div>
         <div class="fr-main">
           <div class="fr-name">${escapeHtml(r.nickname || r.username)}</div>
           <div class="fr-meta">${escapeHtml(r.username)}</div>
@@ -2835,7 +2837,7 @@ async function loadProfileRequests() {
     const who = r.nickname || r.username;
     const isAvatar = r.type === "avatar";
     const content = isAvatar
-      ? `<img src="${avatarUrl(r.payload)}" alt="申请头像" style="width:48px;height:48px;border-radius:12px;object-fit:cover;">`
+      ? `<img src="${avatarUrl(r.payload)}" alt="申请头像" style="width:40px;height:40px;border-radius:50%;object-fit:cover;">`
       : `新昵称：「${escapeHtml(r.payload)}」`;
     return `
     <div class="req-card">
