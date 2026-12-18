@@ -85,6 +85,10 @@ class DeckOrderBody(BaseModel):
     order: list[int]
 
 
+class DeckRenameBody(BaseModel):
+    name: str
+
+
 class OptionIn(BaseModel):
     label: str
     text: str
@@ -218,6 +222,36 @@ def delete_deck(deck_id: int, current: dict = Depends(auth.require_auth)):
     conn.commit()
     conn.close()
     return {"ok": True}
+
+
+@app.put("/api/decks/{deck_id}", dependencies=[Depends(auth.require_auth)])
+def rename_deck(deck_id: int, body: DeckRenameBody, current: dict = Depends(auth.require_auth)):
+    """重命名题库：仅改显示名称，保留导入时的原始来源文件名；归属校验、非空、限长、禁止同账号重名。"""
+    name = body.name.strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="题库名称不能为空")
+    if len(name) > 30:
+        raise HTTPException(status_code=400, detail="题库名称不能超过 30 个字")
+    conn = database.get_conn()
+    deck = _owned_deck(conn, deck_id, current["id"])
+    if not deck:
+        conn.close()
+        raise HTTPException(status_code=404, detail="题库不存在")
+    # 同账号下排除自身后，不允许重名
+    dup = conn.execute(
+        "SELECT id FROM decks WHERE owner_id=? AND name=? AND id<>?",
+        (current["id"], name, deck_id),
+    ).fetchone()
+    if dup:
+        conn.close()
+        raise HTTPException(status_code=400, detail="已有同名题库，请换个名称")
+    conn.execute(
+        "UPDATE decks SET name=?, updated_at=datetime('now','localtime') WHERE id=?",
+        (name, deck_id),
+    )
+    conn.commit()
+    conn.close()
+    return {"ok": True, "name": name}
 
 
 def _load_question(q) -> dict:

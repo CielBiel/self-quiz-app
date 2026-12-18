@@ -63,6 +63,21 @@
   .deck-edit-bar .done-btn{height:44px;padding:0 30px;border:none;border-radius:12px;background:var(--primary);color:#fff;font-size:16px;font-weight:600;cursor:pointer;}
   /* 编辑态给列表底部留白，避免被固定工具条遮挡 */
   #deck-list.edit-mode{padding-bottom:88px;}
+  /* 编辑态重命名按钮（删除按钮左侧） */
+  .deck-rename{position:absolute;top:10px;right:42px;width:24px;height:24px;border-radius:50%;background:#dbeafe;color:#2563eb;border:none;font-size:12px;line-height:1;display:none;align-items:center;justify-content:center;cursor:pointer;}
+  .qb-card.editing .deck-rename{display:flex;}
+  /* 重命名弹窗 */
+  .rename-mask{position:fixed;inset:0;background:rgba(15,23,42,.45);z-index:300;display:none;align-items:center;justify-content:center;padding:24px;}
+  .rename-mask.show{display:flex;}
+  .rename-dialog{background:#fff;border-radius:16px;width:100%;max-width:360px;padding:20px;box-shadow:0 12px 32px rgba(15,23,42,.25);}
+  .rename-dialog h3{font-size:17px;font-weight:600;margin-bottom:14px;}
+  .rename-dialog .field{margin:0 0 4px;}
+  .rename-dialog .field input{width:100%;height:48px;border:1.5px solid var(--line);border-radius:12px;padding:0 14px;font-size:16px;}
+  .rename-dialog .err{color:var(--red);font-size:13px;min-height:18px;margin-top:8px;}
+  .rename-actions{display:flex;gap:10px;margin-top:16px;}
+  .rename-actions button{flex:1;height:44px;border-radius:12px;font-size:15px;font-weight:600;cursor:pointer;border:none;}
+  .rename-actions .cancel{background:#eef1f6;color:var(--text);}
+  .rename-actions .ok{background:var(--primary);color:#fff;}
   .tag{display:inline-block;background:#fef3c7;color:#b45309;font-size:11px;border-radius:6px;padding:1px 6px;margin-right:6px;}
 
   /* ===== 题库详情宫格 ===== */
@@ -739,6 +754,21 @@
 <!-- 返回拦截提示浮层 -->
 <div class="guard-toast" id="guard-toast"></div>
 
+<!-- 重命名题库弹窗 -->
+<div class="rename-mask" id="rename-mask">
+  <div class="rename-dialog">
+    <h3>重命名题库</h3>
+    <div class="field">
+      <input type="text" id="rename-name" maxlength="30" placeholder="请输入题库名称">
+    </div>
+    <div class="err" id="rename-msg"></div>
+    <div class="rename-actions">
+      <button type="button" class="cancel" id="rename-cancel">取消</button>
+      <button type="button" class="ok" id="rename-ok">保存</button>
+    </div>
+  </div>
+</div>
+
 </div>
 
 <script>
@@ -1001,6 +1031,7 @@ function renderDeckList(decks) {
         <div class="t">${escapeHtml(d.name)}</div>
         <div class="muted">${d.question_count} 题 · ${escapeHtml(d.source || "")}</div>
       </div>
+      <button class="deck-rename" data-rename="${d.id}" title="重命名题库">✏️</button>
       <button class="deck-del" data-del="${d.id}" title="删除题库">✕</button>
     </div>`).join("");
 }
@@ -1102,8 +1133,14 @@ function bindDeckList() {
 
   // 点击：编辑态点删除按钮删除；点空白退出编辑；否则进入练习（拖拽本次不触发进入）
   box.onclick = (e) => {
+    const renameBtn = e.target.closest("[data-rename]");
     const delBtn = e.target.closest("[data-del]");
     const card = deckCardOf(e.target);
+    if (renameBtn) {
+      e.stopPropagation();
+      openRenameDialog(parseInt(renameBtn.dataset.rename, 10));
+      return;
+    }
     if (delBtn) {
       e.stopPropagation();
       deleteDeck(parseInt(delBtn.dataset.del, 10));
@@ -1141,6 +1178,45 @@ async function deleteDeck(deckId) {
     await api(`/api/decks/${deckId}`, { method: "DELETE" });
     await refreshDecksInEdit();  // 删除后留在编辑态，可继续拖拽/删除
   } catch (err) { alert("删除失败：" + err.message); }
+}
+
+/* ================= 题库重命名 ================= */
+let renameDeckId = null;  // 正在重命名的题库 id
+
+// 打开重命名弹窗，预填当前名称
+function openRenameDialog(deckId) {
+  const card = document.querySelector(`.qb-card[data-id="${deckId}"]`);
+  const oldName = card ? card.dataset.name : "";
+  renameDeckId = deckId;
+  const input = document.getElementById("rename-name");
+  const msg = document.getElementById("rename-msg");
+  input.value = oldName;
+  msg.textContent = "";
+  document.getElementById("rename-mask").classList.add("show");
+  input.focus();
+  input.select();
+}
+
+function closeRenameDialog() {
+  renameDeckId = null;
+  document.getElementById("rename-mask").classList.remove("show");
+  document.getElementById("rename-msg").textContent = "";
+}
+
+async function submitRename() {
+  if (renameDeckId == null) return;
+  const input = document.getElementById("rename-name");
+  const msg = document.getElementById("rename-msg");
+  const name = input.value.trim();
+  if (!name) { msg.textContent = "题库名称不能为空"; return; }
+  if (name.length > 30) { msg.textContent = "题库名称不能超过 30 个字"; return; }
+  try {
+    await api(`/api/decks/${renameDeckId}`, { method: "PUT", body: JSON.stringify({ name }) });
+    closeRenameDialog();
+    await refreshDecksInEdit();  // 保存后留在编辑态，可继续整理
+  } catch (err) {
+    msg.textContent = err.message || "重命名失败";
+  }
 }
 
 async function openDeck(id, name) {
@@ -2518,6 +2594,20 @@ bindSwipe();
 (async function init() {
   const doneBtn = document.getElementById("deck-done-btn");
   if (doneBtn) doneBtn.addEventListener("click", () => exitEdit());
+
+  // 重命名弹窗：取消 / 保存 / 点遮罩关闭 / 回车提交 / Esc 关闭
+  const renameMask = document.getElementById("rename-mask");
+  const renameOk = document.getElementById("rename-ok");
+  const renameCancel = document.getElementById("rename-cancel");
+  const renameInput = document.getElementById("rename-name");
+  if (renameOk) renameOk.addEventListener("click", submitRename);
+  if (renameCancel) renameCancel.addEventListener("click", closeRenameDialog);
+  if (renameMask) renameMask.addEventListener("click", (e) => { if (e.target === renameMask) closeRenameDialog(); });
+  if (renameInput) renameInput.addEventListener("keydown", (e) => { if (e.key === "Enter") submitRename(); });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && renameMask && renameMask.classList.contains("show")) closeRenameDialog();
+  });
+
   if (!state.token) { go("view-login"); return; }
   try {
     await goHome();
