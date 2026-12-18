@@ -6,6 +6,7 @@
     python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
 """
 import os
+import re
 import socket
 import tempfile
 from pathlib import Path
@@ -575,6 +576,30 @@ class NicknameBody(BaseModel):
     nickname: str
 
 
+# 名字（即登录名）允许：中文、字母、数字、下划线，长度 1–20
+_NAME_RE = re.compile(r"^[一-龥A-Za-z0-9_]+$")
+
+
+def _validate_name(name: str) -> str:
+    """校验名字合法性，返回去首尾空格后的名字；不合法抛 400。"""
+    n = (name or "").strip()
+    if not n:
+        raise HTTPException(status_code=400, detail="名字不能为空")
+    if len(n) > 20:
+        raise HTTPException(status_code=400, detail="名字不能超过 20 个字")
+    if not _NAME_RE.match(n):
+        raise HTTPException(status_code=400, detail="名字仅支持中文、字母、数字和下划线")
+    return n
+
+
+def _name_taken(conn, name: str, exclude_uid: int) -> bool:
+    """名字是否已被其他账号占用（exclude_uid 排除本人）。"""
+    r = conn.execute(
+        "SELECT id FROM users WHERE username=? AND id<>?", (name, exclude_uid)
+    ).fetchone()
+    return r is not None
+
+
 def _pending_request(conn, uid: int):
     """返回该用户最新一条待审批申请（头像/昵称），无则 None。"""
     return conn.execute(
@@ -657,32 +682,32 @@ async def upload_avatar(file: UploadFile = File(...), current: dict = Depends(au
 
 @app.post("/api/profile/nickname", dependencies=[Depends(auth.require_auth)])
 def apply_nickname(body: NicknameBody, current: dict = Depends(auth.require_auth)):
-    """提交昵称修改：管理员直接生效；普通用户进入待审批。"""
-    nickname = body.nickname.strip()
-    if not nickname:
-        raise HTTPException(status_code=400, detail="昵称不能为空")
-    if len(nickname) > 20:
-        raise HTTPException(status_code=400, detail="昵称不能超过 20 个字")
-
+    """提交名字修改：管理员直接生效；普通用户进入待审批。通过后名字即登录名。"""
+    nickname = _validate_name(body.nickname)
     conn = database.get_conn()
-    if current["role"] == "admin":
-        conn.execute("UPDATE users SET nickname=? WHERE id=?", (nickname, current["id"]))
+    try:
+        if _name_taken(conn, nickname, current["id"]):
+            raise HTTPException(status_code=400, detail="该名字已被占用")
+        if current["role"] == "admin":
+            conn.execute(
+                "UPDATE users SET nickname=?, username=? WHERE id=?",
+                (nickname, nickname, current["id"]),
+            )
+            conn.commit()
+            return {"ok": True, "nickname": nickname, "pending": None}
+        conn.execute(
+            "DELETE FROM profile_requests WHERE user_id=? AND type='nickname' AND status='pending'",
+            (current["id"],),
+        )
+        conn.execute(
+            "INSERT INTO profile_requests(user_id, type, payload, status) VALUES(?, 'nickname', ?, 'pending')",
+            (current["id"], nickname),
+        )
         conn.commit()
+        return {"ok": True, "nickname": current["nickname"],
+                "pending": {"type": "nickname", "payload": nickname}}
+    finally:
         conn.close()
-        return {"ok": True, "nickname": nickname, "pending": None}
-
-    conn.execute(
-        "DELETE FROM profile_requests WHERE user_id=? AND type='nickname' AND status='pending'",
-        (current["id"],),
-    )
-    conn.execute(
-        "INSERT INTO profile_requests(user_id, type, payload, status) VALUES(?, 'nickname', ?, 'pending')",
-        (current["id"], nickname),
-    )
-    conn.commit()
-    conn.close()
-    return {"ok": True, "nickname": current["nickname"],
-            "pending": {"type": "nickname", "payload": nickname}}
 
 
 @app.get("/api/profile/requests", dependencies=[Depends(require_admin)])
@@ -721,7 +746,14 @@ def approve_profile_request(req_id: int, admin: dict = Depends(require_admin)):
         old = user["avatar"]
         conn.execute("UPDATE users SET avatar=? WHERE id=?", (req["payload"], req["user_id"]))
     else:
-        conn.execute("UPDATE users SET nickname=? WHERE id=?", (req["payload"], req["user_id"]))
+        new_name = _validate_name(req["payload"])
+        if _name_taken(conn, new_name, req["user_id"]):
+            conn.close()
+            raise HTTPException(status_code=409, detail="新名字已被其他账号占用，无法通过")
+        conn.execute(
+            "UPDATE users SET nickname=?, username=? WHERE id=?",
+            (new_name, new_name, req["user_id"]),
+        )
     conn.execute(
         "UPDATE profile_requests SET status='approved', reviewer_id=?, reviewed_at=datetime('now','localtime') WHERE id=?",
         (admin["id"], req_id),

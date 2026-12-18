@@ -691,8 +691,8 @@
   <!-- 修改昵称弹窗 -->
   <div class="rename-mask" id="nickname-mask">
     <div class="rename-dialog">
-      <h3>修改昵称</h3>
-      <div class="field"><label>新昵称（1–20 字，可重复，不用于登录）</label><input type="text" id="nickname-input" maxlength="20" placeholder="请输入新昵称"></div>
+      <h3>修改名字</h3>
+      <div class="field"><label>新名字（1–20 字，将作为登录名）</label><input type="text" id="nickname-input" maxlength="20" placeholder="请输入新名字"></div>
       <div class="err" id="nickname-err"></div>
       <div class="rename-actions">
         <button class="cancel" onclick="closeNicknameDialog()">取消</button>
@@ -2574,7 +2574,8 @@ async function openUserProfile(uid) {
     document.getElementById("up-avatar").innerHTML = p.avatar
       ? `<img src="${avatarUrl(p.avatar)}" alt="头像">` : "👤";
     document.getElementById("up-name").textContent = p.nickname || p.username;
-    document.getElementById("up-sub").textContent = "登录名：" + p.username;
+    const upSub = document.getElementById("up-sub");
+    if (upSub) upSub.style.display = "none";
     // 主页操作按钮：已是好友可解除，否则发起申请
     const act = document.getElementById("up-friend-action");
     act.innerHTML = p.is_friend
@@ -2653,7 +2654,8 @@ function renderProfile(p) {
   avatarEl.innerHTML = p.avatar
     ? `<img src="${avatarUrl(p.avatar)}" alt="头像">` : "👤";
   document.getElementById("profile-name").textContent = p.nickname || p.username;
-  document.getElementById("profile-sub").textContent = "登录名：" + p.username;
+  const profileSub = document.getElementById("profile-sub");
+  if (profileSub) profileSub.style.display = "none";
   const roleTag = document.getElementById("profile-role-tag");
   roleTag.innerHTML = p.role === "admin"
     ? `<span style="color:#2563eb;border:1px solid #2563eb;border-radius:6px;padding:1px 7px;font-size:11px;">管理员</span>`
@@ -2716,8 +2718,8 @@ async function submitNickname() {
   const input = document.getElementById("nickname-input");
   const err = document.getElementById("nickname-err");
   const nickname = input.value.trim();
-  if (!nickname) { err.textContent = "昵称不能为空"; return; }
-  if (nickname.length > 20) { err.textContent = "昵称不能超过 20 个字"; return; }
+  if (!nickname) { err.textContent = "名字不能为空"; return; }
+  if (nickname.length > 20) { err.textContent = "名字不能超过 20 个字"; return; }
   try {
     await api("/api/profile/nickname", {
       method: "POST", headers: { "Content-Type": "application/json" },
