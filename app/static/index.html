@@ -240,8 +240,6 @@
   .bn-item .bn-ic{font-size:22px;line-height:1;}
   .bn-item .bn-tx{font-size:11px;}
   .bn-item.on{color:var(--primary);}
-  .bn-plus{flex:0.9;}
-  .bn-plus .bn-ic{width:46px;height:46px;border-radius:50%;background:var(--primary);color:#fff;display:flex;align-items:center;justify-content:center;font-size:26px;margin-top:-22px;box-shadow:0 4px 12px rgba(59,130,246,.35);}
 
   /* ===== 好友 / 公开主页 ===== */
   .friend-row{display:flex;align-items:center;gap:12px;padding:14px 16px;margin-bottom:10px;background:var(--card);border-radius:var(--radius);}
@@ -650,6 +648,14 @@
       </div>
     </div>
     <div id="profile-pending" class="pending-tip" style="display:none;"></div>
+    <div class="section">
+      <div class="set-group" id="admin-entry" style="display:none;">
+        <div class="set-row">
+          <div><div>账号管理</div><div class="sub">查看全部账号，审批或删除注册账号</div></div>
+          <button class="btn outline" onclick="goAdmin()">管理</button>
+        </div>
+      </div>
+    </div>
     <div class="profile-actions">
       <input type="file" id="avatar-file" accept="image/jpeg,image/png" style="display:none" onchange="onAvatarPick()">
       <button class="btn outline" onclick="document.getElementById('avatar-file').click()">更换头像</button>
@@ -657,24 +663,10 @@
     </div>
     <div class="section">
       <div class="set-group">
-        <div class="set-row" onclick="goFriends()">
-          <div>👥 我的好友<div class="sub">添加好友、查看好友与公开主页</div></div>
-          <div class="back">›</div>
-        </div>
         <div class="set-row" onclick="goSettings()">
           <div>⚙️ 设置与隐私<div class="sub">行为偏好、主题字号与公开范围</div></div>
           <div class="back">›</div>
         </div>
-      </div>
-    </div>
-    <div class="section">
-      <div class="card">
-        <div style="font-weight:600;margin-bottom:4px;">修改登录密码</div>
-        <div class="field"><label>旧密码</label><input type="password" id="pwd-old" placeholder="请输入当前密码"></div>
-        <div class="field"><label>新密码（至少 6 位）</label><input type="password" id="pwd-new" placeholder="设置新密码"></div>
-        <div class="field"><label>确认新密码</label><input type="password" id="pwd-new2" placeholder="再次输入新密码"></div>
-        <button class="btn primary" onclick="changePassword()">保存密码</button>
-        <div class="err" id="pwd-msg"></div>
       </div>
     </div>
     <div class="section">
@@ -730,11 +722,13 @@
       <div class="set-row">展示最近学习时间<div class="switch" id="sw-priv-active" onclick="togglePrivacy('show_last_active')"></div></div>
       <div class="set-row">展示错题 / 收藏数量<div class="switch" id="sw-priv-wf" onclick="togglePrivacy('show_wrong_fav')"></div></div>
     </div>
-    <div class="set-group" id="admin-entry" style="display:none;">
-      <div class="set-row">
-        <div><div>账号管理</div><div class="sub">查看全部账号，审批或删除注册账号</div></div>
-        <button class="btn outline" onclick="goAdmin()">管理</button>
-      </div>
+    <div class="card">
+      <div style="font-weight:600;margin-bottom:4px;">修改登录密码</div>
+      <div class="field"><label>旧密码</label><input type="password" id="pwd-old" placeholder="请输入当前密码"></div>
+      <div class="field"><label>新密码（至少 6 位）</label><input type="password" id="pwd-new" placeholder="设置新密码"></div>
+      <div class="field"><label>确认新密码</label><input type="password" id="pwd-new2" placeholder="再次输入新密码"></div>
+      <button class="btn primary" onclick="changePassword()">保存密码</button>
+      <div class="err" id="pwd-msg"></div>
     </div>
     <div class="set-group">
       <div class="set-row">当前账号<span id="settings-username" style="font-weight:600;margin-left:auto;"></span></div>
@@ -746,7 +740,7 @@
   <div class="view" id="view-admin">
     <div class="topbar" style="background:var(--card);color:var(--text);">
       <div class="row">
-        <div class="back" onclick="goSettings()">‹</div>
+        <div class="back" onclick="goProfile()">‹</div>
         <div style="font-size:17px;font-weight:600;">账号管理</div>
       </div>
     </div>
@@ -985,8 +979,8 @@
 <nav class="bottom-nav" id="bottom-nav">
   <div class="bn-item" data-tab="view-home" onclick="goTab('view-home')"><div class="bn-ic">🏠</div><div class="bn-tx">首页</div></div>
   <div class="bn-item" data-tab="view-decks" onclick="goTab('view-decks')"><div class="bn-ic">📚</div><div class="bn-tx">题库</div></div>
-  <div class="bn-item bn-plus" onclick="openAddMenu()"><div class="bn-ic">＋</div></div>
   <div class="bn-item" data-tab="view-exams" onclick="goTab('view-exams')"><div class="bn-ic">✅</div><div class="bn-tx">考试</div></div>
+  <div class="bn-item" data-tab="view-friends" onclick="goTab('view-friends')"><div class="bn-ic">👥</div><div class="bn-tx">好友</div></div>
   <div class="bn-item" data-tab="view-profile" onclick="goTab('view-profile')"><div class="bn-ic">👤</div><div class="bn-tx">我的</div></div>
 </nav>
 
@@ -1106,9 +1100,8 @@ const NAV_PARENT = {
   "view-wrong": "view-deck",
   "view-profile": "view-home",
   "view-settings": "view-profile",
-  "view-friends": "view-profile",
   "view-user-profile": "view-friends",
-  "view-admin": "view-settings",
+  "view-admin": "view-profile",
   "view-import": "view-home",
   "view-new-deck": "view-home",
   "view-add-question": "view-deck",
@@ -1119,7 +1112,7 @@ const NAV_PARENT = {
 };
 
 /* 底部导航常驻的主标签页 */
-const MAIN_TABS = ["view-home", "view-decks", "view-exams", "view-profile"];
+const MAIN_TABS = ["view-home", "view-decks", "view-exams", "view-friends", "view-profile"];
 
 /* 当前处于激活态的视图 id */
 function currentView() {
@@ -1154,15 +1147,9 @@ function syncBottomNav() {
 function goTab(id) {
   if (id === "view-decks") return goDecks();
   if (id === "view-exams") return goExams();
+  if (id === "view-friends") return goFriends();
   if (id === "view-profile") return goProfile();
   return goHome();
-}
-
-/* 中间「＋」：弹出上传 / 新建两个选项 */
-function openAddMenu() {
-  const choice = confirm("选择要创建的题库：\n\n确定 → 上传题库（Word / Excel）\n取消 → 新建空白题库");
-  if (choice) goImport();
-  else goNewDeck();
 }
 
 /* 弹出底部提示浮层，1.8 秒后自动隐藏 */
@@ -2352,8 +2339,6 @@ function togglePrivacy(key) {
 async function loadSettings() {
   const nameEl = document.getElementById("settings-username");
   if (nameEl) nameEl.textContent = state.username || "-";
-  const adminEntry = document.getElementById("admin-entry");
-  if (adminEntry) adminEntry.style.display = state.role === "admin" ? "" : "none";
   try {
     const s = await api("/api/settings");
     const n = parseInt(s.wrong_remove_streak, 10);
@@ -2644,6 +2629,8 @@ async function loadProfile() {
     state.nickname = p.nickname || "";
     state.avatar = p.avatar || "";
     renderProfile(p);
+    const adminEntry = document.getElementById("admin-entry");
+    if (adminEntry) adminEntry.style.display = p.role === "admin" ? "" : "none";
   } catch (e) { /* 拉取失败时保持占位 */ }
 }
 
