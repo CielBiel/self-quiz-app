@@ -13,10 +13,30 @@
     --bg:#f4f6fa; --card:#fff; --primary:#2563eb; --primary-soft:#e8f0fe;
     --green:#16a34a; --green-soft:#e7f6ec; --red:#ef4444; --red-soft:#fdecec;
     --text:#1f2937; --sub:#6b7280; --line:#e5e7eb; --radius:16px;
+    --soft:#eef1f6; --track:#d1d5db;
   }
+  /* 夜间：深灰背景 + 浅色文字 */
+  html.theme-night{
+    --bg:#1f2430; --card:#2a313f; --primary:#3b82f6; --primary-soft:#1e2a3d;
+    --green:#22c55e; --green-soft:#16331f; --red:#f87171; --red-soft:#3d1f1f;
+    --text:#e5e9f0; --sub:#9aa4b2; --line:#3a4353;
+    --soft:#333c4b; --track:#3a4353;
+  }
+  html.theme-night body{background:#14181f;}
+  /* 护眼：米黄背景 + 深棕文字 */
+  html.theme-eyebrow{
+    --bg:#f3ead6; --card:#fbf4e3; --primary:#9a6b1f; --primary-soft:#f0e2c4;
+    --green:#3f7d3a; --green-soft:#e3ecd9; --red:#b4472f; --red-soft:#f3ddd4;
+    --text:#4a3826; --sub:#7a6547; --line:#e0d2b2;
+    --soft:#ecdfc0; --track:#d8c8a4;
+  }
+  html.theme-eyebrow body{background:#ddd0b4;}
   *{box-sizing:border-box;margin:0;padding:0;font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;}
   body{background:#dfe5ee;color:var(--text);}
   .phone{max-width:640px;margin:0 auto;min-height:100vh;background:var(--bg);position:relative;}
+  /* 字号三档：小号 / 大号整体缩放，标准不缩放 */
+  .phone.fs-sm{zoom:.92;}
+  .phone.fs-lg{zoom:1.12;}
   .view{display:none;padding-bottom:90px;}
   .view.active{display:block;}
 
@@ -24,15 +44,15 @@
   .topbar{background:var(--primary);color:#fff;padding:18px 16px;}
   .topbar .row{display:flex;align-items:center;gap:10px;}
   .back{font-size:24px;width:34px;cursor:pointer;}
-  .search{flex:1;background:#fff;border-radius:12px;height:42px;display:flex;align-items:center;padding:0 14px;color:#9ca3af;font-size:14px;}
+  .search{flex:1;background:var(--card);border-radius:12px;height:42px;display:flex;align-items:center;padding:0 14px;color:#9ca3af;font-size:14px;}
   .h1{font-size:20px;font-weight:700;padding:18px 16px 0;}
   .section{margin:16px;}
   .card{background:var(--card);border-radius:var(--radius);padding:14px;}
   .muted{color:var(--sub);font-size:12px;}
   .btn{display:block;width:100%;border:none;border-radius:14px;padding:14px;font-size:16px;font-weight:600;cursor:pointer;}
   .btn.primary{background:var(--primary);color:#fff;}
-  .btn.ghost{background:#eef1f6;color:var(--primary);}
-  .btn.outline{background:#fff;color:var(--primary);border:1.5px solid var(--primary);}
+  .btn.ghost{background:var(--soft);color:var(--primary);}
+  .btn.outline{background:var(--card);color:var(--primary);border:1.5px solid var(--primary);}
   /* 返回拦截提示浮层：底部居中，淡入淡出 */
   .guard-toast{position:fixed;left:50%;bottom:120px;transform:translateX(-50%) translateY(16px);background:rgba(31,41,55,.92);color:#fff;padding:12px 20px;border-radius:12px;font-size:14px;opacity:0;pointer-events:none;transition:opacity .25s,transform .25s;z-index:999;max-width:80%;text-align:center;}
   .guard-toast.show{opacity:1;transform:translateX(-50%) translateY(0);}
@@ -42,7 +62,7 @@
   #view-login h1{font-size:24px;margin-bottom:6px;}
   .field{margin:18px 0;}
   .field label{font-size:14px;color:var(--sub);display:block;margin-bottom:8px;}
-  .field input{width:100%;height:48px;border:1.5px solid var(--line);border-radius:12px;padding:0 14px;font-size:16px;}
+  .field input{width:100%;height:48px;border:1.5px solid var(--line);border-radius:12px;padding:0 14px;font-size:16px;background:var(--card);color:var(--text);}
   .err{color:var(--red);font-size:13px;min-height:18px;margin-top:10px;}
 
   /* ===== 题库列表 ===== */
@@ -51,14 +71,14 @@
   .qb-card .meta{flex:1;min-width:0;}
   .qb-card .meta .t{font-size:15px;font-weight:600;margin-bottom:4px;}
   /* 长按进入编辑/拖拽态 */
-  .qb-card.editing{background:#f6f8fc;}
+  .qb-card.editing{background:var(--soft);}
   .qb-card.dragging{box-shadow:0 8px 24px rgba(30,64,175,.20);opacity:.96;transform:scale(1.02);z-index:5;}
   .deck-del{position:absolute;top:10px;right:10px;width:24px;height:24px;border-radius:50%;background:#fee2e2;color:#dc2626;border:none;font-size:13px;line-height:1;display:none;align-items:center;justify-content:center;cursor:pointer;}
   .qb-card.editing .deck-del{display:flex;}
   /* 拖拽时列表内卡片避免误触滚动 */
   #deck-list.dragging{touch-action:none;}
   /* 编辑态底部固定完成工具条 */
-  .deck-edit-bar{position:fixed;left:0;right:0;bottom:0;z-index:20;display:none;align-items:center;justify-content:flex-end;gap:10px;padding:12px 16px calc(12px + env(safe-area-inset-bottom));background:#fff;border-top:1px solid var(--line);box-shadow:0 -4px 16px rgba(15,23,42,.08);}
+  .deck-edit-bar{position:fixed;left:0;right:0;bottom:0;z-index:20;display:none;align-items:center;justify-content:flex-end;gap:10px;padding:12px 16px calc(12px + env(safe-area-inset-bottom));background:var(--card);border-top:1px solid var(--line);box-shadow:0 -4px 16px rgba(15,23,42,.08);}
   .deck-edit-bar.show{display:flex;}
   .deck-edit-bar .done-btn{height:44px;padding:0 30px;border:none;border-radius:12px;background:var(--primary);color:#fff;font-size:16px;font-weight:600;cursor:pointer;}
   /* 编辑态给列表底部留白，避免被固定工具条遮挡 */
@@ -69,14 +89,14 @@
   /* 重命名弹窗 */
   .rename-mask{position:fixed;inset:0;background:rgba(15,23,42,.45);z-index:300;display:none;align-items:center;justify-content:center;padding:24px;}
   .rename-mask.show{display:flex;}
-  .rename-dialog{background:#fff;border-radius:16px;width:100%;max-width:360px;padding:20px;box-shadow:0 12px 32px rgba(15,23,42,.25);}
+  .rename-dialog{background:var(--card);border-radius:16px;width:100%;max-width:360px;padding:20px;box-shadow:0 12px 32px rgba(15,23,42,.25);}
   .rename-dialog h3{font-size:17px;font-weight:600;margin-bottom:14px;}
   .rename-dialog .field{margin:0 0 4px;}
   .rename-dialog .field input{width:100%;height:48px;border:1.5px solid var(--line);border-radius:12px;padding:0 14px;font-size:16px;}
   .rename-dialog .err{color:var(--red);font-size:13px;min-height:18px;margin-top:8px;}
   .rename-actions{display:flex;gap:10px;margin-top:16px;}
   .rename-actions button{flex:1;height:44px;border-radius:12px;font-size:15px;font-weight:600;cursor:pointer;border:none;}
-  .rename-actions .cancel{background:#eef1f6;color:var(--text);}
+  .rename-actions .cancel{background:var(--soft);color:var(--text);}
   .rename-actions .ok{background:var(--primary);color:#fff;}
   .tag{display:inline-block;background:#fef3c7;color:#b45309;font-size:11px;border-radius:6px;padding:1px 6px;margin-right:6px;}
 
@@ -102,7 +122,7 @@
 
   /* ===== 答题页 ===== */
   .quiz-tabs{display:flex;gap:8px;padding:14px 16px 0;}
-  .quiz-tabs .tab{padding:6px 14px;border-radius:10px;font-size:13px;color:var(--sub);background:#eef1f6;}
+  .quiz-tabs .tab{padding:6px 14px;border-radius:10px;font-size:13px;color:var(--sub);background:var(--soft);}
   .quiz-tabs .tab.on{background:var(--primary);color:#fff;}
   .q-type{display:inline-block;background:var(--primary);color:#fff;font-size:12px;border-radius:6px;padding:2px 8px;margin-right:8px;}
   .question{padding:18px 16px;font-size:18px;line-height:1.7;}
@@ -140,7 +160,7 @@
 
   /* ===== 答题卡 ===== */
   .sheet-grid{display:grid;grid-template-columns:repeat(5,1fr);gap:14px;padding:8px 4px;}
-  .cell{aspect-ratio:1;border-radius:50%;background:#fff;color:var(--sub);border:1.5px solid var(--line);display:flex;align-items:center;justify-content:center;font-weight:600;cursor:pointer;}
+  .cell{aspect-ratio:1;border-radius:50%;background:var(--card);color:var(--sub);border:1.5px solid var(--line);display:flex;align-items:center;justify-content:center;font-weight:600;cursor:pointer;}
   .cell.ok{background:var(--green);border-color:var(--green);color:#fff;}
   .cell.err{background:var(--red);border-color:var(--red);color:#fff;}
   .cell.cur{outline:2px solid var(--primary);}
@@ -151,7 +171,7 @@
   .set-group{background:var(--card);border-radius:var(--radius);margin:16px;overflow:hidden;}
   .set-row{display:flex;justify-content:space-between;align-items:center;padding:16px;border-bottom:1px solid var(--line);font-size:15px;}
   .set-row:last-child{border-bottom:none;}
-  .switch{width:46px;height:26px;border-radius:13px;background:#d1d5db;position:relative;flex-shrink:0;cursor:pointer;}
+  .switch{width:46px;height:26px;border-radius:13px;background:var(--track);position:relative;flex-shrink:0;cursor:pointer;}
   .switch.on{background:var(--green);}
   .switch::after{content:"";position:absolute;width:22px;height:22px;border-radius:50%;background:#fff;top:2px;left:2px;}
   .switch.on::after{left:22px;}
@@ -160,7 +180,7 @@
   .seg span.on{background:var(--primary-soft);color:var(--primary);font-weight:600;}
   .seg button.on{background:var(--primary-soft);color:var(--primary);border-color:var(--primary);font-weight:600;}
   .stepper{display:flex;align-items:center;gap:12px;flex-shrink:0;}
-  .stepper button{width:28px;height:28px;border-radius:8px;border:1px solid var(--line);background:#fff;font-size:16px;color:var(--text);cursor:pointer;line-height:1;padding:0;}
+  .stepper button{width:28px;height:28px;border-radius:8px;border:1px solid var(--line);background:var(--card);font-size:16px;color:var(--text);cursor:pointer;line-height:1;padding:0;}
   .stepper .num{min-width:24px;text-align:center;font-weight:600;}
   .set-row .sub{font-size:12px;color:var(--sub);margin-top:3px;}
 
@@ -168,10 +188,10 @@
   .edit-entry-btn{margin:6px 0 0;background:var(--primary-soft);color:var(--primary);border:none;border-radius:8px;padding:6px 12px;font-size:13px;cursor:pointer;}
   .edit-field{padding:16px;}
   .edit-field > label{font-size:14px;color:var(--sub);display:block;margin-bottom:8px;}
-  .edit-field textarea,.edit-field input[type="text"]{width:100%;border:1.5px solid var(--line);border-radius:12px;padding:12px;font-size:15px;font-family:inherit;background:#fff;}
+  .edit-field textarea,.edit-field input[type="text"]{width:100%;border:1.5px solid var(--line);border-radius:12px;padding:12px;font-size:15px;font-family:inherit;background:var(--card);}
   .edit-field textarea{min-height:80px;resize:vertical;line-height:1.6;}
   .type-seg{display:flex;gap:8px;flex-wrap:wrap;}
-  .type-seg .t{padding:8px 14px;border-radius:10px;background:#eef1f6;font-size:14px;cursor:pointer;}
+  .type-seg .t{padding:8px 14px;border-radius:10px;background:var(--soft);font-size:14px;cursor:pointer;}
   .type-seg .t.on{background:var(--primary);color:#fff;}
   .opt-edit{display:flex;gap:10px;align-items:center;margin-bottom:10px;}
   .opt-edit .lab{width:28px;height:28px;border-radius:50%;border:1.5px solid var(--line);display:flex;align-items:center;justify-content:center;flex-shrink:0;font-size:14px;}
@@ -183,7 +203,7 @@
   .ans-row.picked .mark{background:var(--primary);border-color:var(--primary);color:#fff;}
   .ans-row .txt{flex:1;font-size:15px;}
   .judge-pick{display:flex;gap:12px;}
-  .judge-pick button{flex:1;padding:14px;border-radius:12px;border:1.5px solid var(--line);background:#fff;font-size:16px;cursor:pointer;}
+  .judge-pick button{flex:1;padding:14px;border-radius:12px;border:1.5px solid var(--line);background:var(--card);font-size:16px;cursor:pointer;}
   .judge-pick button.on{border-color:var(--green);background:var(--green-soft);color:var(--green);font-weight:600;}
   .edit-actions{padding:16px;display:flex;flex-direction:column;gap:10px;}
 
@@ -199,7 +219,7 @@
   .type-chip{display:flex;flex-direction:column;align-items:center;gap:6px;font-size:12px;color:var(--sub);}
   .type-chip .ti{width:44px;height:44px;border-radius:12px;background:var(--primary-soft);display:flex;align-items:center;justify-content:center;font-size:18px;}
   .type-chip.off{opacity:.4;}
-  .type-chip.off .ti{background:#eef1f6;}
+  .type-chip.off .ti{background:var(--soft);}
   .upload-drop{border:1.5px dashed var(--line);border-radius:var(--radius);padding:24px 16px;text-align:center;}
   .result-box{margin-top:14px;}
   .result-line{font-size:14px;padding:6px 0;}
@@ -207,7 +227,7 @@
 
   /* ===== 填空输入框 ===== */
   .blank-box{padding:0 16px;}
-  .blank-box input{width:100%;height:48px;border:1.5px solid var(--line);border-radius:12px;padding:0 14px;font-size:15px;background:#fff;}
+  .blank-box input{width:100%;height:48px;border:1.5px solid var(--line);border-radius:12px;padding:0 14px;font-size:15px;background:var(--card);}
 
   /* ===== 模拟考试 ===== */
   .exam-summary{display:flex;gap:12px;padding:16px;}
@@ -218,7 +238,7 @@
   .setup-row:last-child{border-bottom:none;}
   .setup-row .t{flex:1;font-size:15px;}
   .setup-row .t .sub{font-size:12px;color:var(--sub);}
-  .setup-row input{width:64px;height:38px;border:1.5px solid var(--line);border-radius:10px;text-align:center;font-size:15px;background:#fff;}
+  .setup-row input{width:64px;height:38px;border:1.5px solid var(--line);border-radius:10px;text-align:center;font-size:15px;background:var(--card);}
   .exam-timer{font-weight:700;color:var(--primary);}
   .exam-timer.warn{color:var(--red);}
   .exam-progress{font-size:13px;color:var(--sub);}
@@ -316,7 +336,7 @@
 
   <!-- ===== 题库详情 ===== -->
   <div class="view" id="view-deck">
-    <div class="topbar" style="background:#fff;color:var(--text);">
+    <div class="topbar" style="background:var(--card);color:var(--text);">
       <div class="row">
         <div class="back" onclick="goHome()">‹</div>
         <div style="font-size:17px;font-weight:600;" id="deck-title">题库</div>
@@ -341,7 +361,7 @@
 
   <!-- ===== 答题页 ===== -->
   <div class="view" id="view-quiz">
-    <div class="topbar" style="background:#fff;color:var(--text);padding:14px 16px;">
+    <div class="topbar" style="background:var(--card);color:var(--text);padding:14px 16px;">
       <div class="row">
         <div class="back" onclick="goDeck()">‹</div>
         <div class="quiz-tabs" style="padding:0;">
@@ -406,7 +426,7 @@
 
   <!-- ===== 答题卡 / 成绩 ===== -->
   <div class="view" id="view-sheet">
-    <div class="topbar" style="background:#fff;color:var(--text);">
+    <div class="topbar" style="background:var(--card);color:var(--text);">
       <div class="row">
         <div class="back" onclick="goQuiz()">‹</div>
         <div style="font-size:17px;font-weight:600;">练习成绩</div>
@@ -426,7 +446,7 @@
 
   <!-- ===== 错题本汇总 ===== -->
   <div class="view" id="view-wrong">
-    <div class="topbar" style="background:#fff;color:var(--text);">
+    <div class="topbar" style="background:var(--card);color:var(--text);">
       <div class="row">
         <div class="back" onclick="goDeck()">‹</div>
         <div style="font-size:17px;font-weight:600;">错题本</div>
@@ -445,7 +465,7 @@
 
   <!-- ===== 题目编辑 ===== -->
   <div class="view" id="view-edit">
-    <div class="topbar" style="background:#fff;color:var(--text);">
+    <div class="topbar" style="background:var(--card);color:var(--text);">
       <div class="row">
         <div class="back" onclick="goQuiz()">‹</div>
         <div style="font-size:17px;font-weight:600;">编辑题目</div>
@@ -487,15 +507,15 @@
 
   <!-- ===== 设置 ===== -->
   <div class="view" id="view-settings">
-    <div class="topbar" style="background:#fff;color:var(--text);">
+    <div class="topbar" style="background:var(--card);color:var(--text);">
       <div class="row">
         <div class="back" onclick="goHome()">‹</div>
         <div style="font-size:17px;font-weight:600;">设置</div>
       </div>
     </div>
     <div class="set-group">
-      <div class="set-row">答对自动跳到下一题<div class="switch on" id="sw-autonext"></div></div>
-      <div class="set-row">选项乱序<div class="switch on" id="sw-shuffle"></div></div>
+      <div class="set-row">答对自动跳到下一题<div class="switch on" id="sw-autonext" onclick="toggleAutoNext()"></div></div>
+      <div class="set-row">选项乱序<div class="switch on" id="sw-shuffle" onclick="toggleShuffle()"></div></div>
       <div class="set-row">答题音效<div class="switch" id="sw-sound"></div></div>
       <div class="set-row">
         <div><div>连续做对几次，自动移出错题</div><div class="sub">0 表示答对也不移除</div></div>
@@ -508,9 +528,9 @@
     </div>
     <div class="set-group">
       <div class="set-row">主题模式
-        <div class="seg"><span>☀️ 日间</span><span class="on">🌙 夜间</span><span>👁 护眼</span></div>
+        <div class="seg" id="seg-theme"><span data-theme="day">☀️ 日间</span><span data-theme="night" class="on">🌙 夜间</span><span data-theme="eyebrow">👁 护眼</span></div>
       </div>
-      <div class="set-row">字体大小<div class="seg"><span>小号</span><span class="on">标准</span><span>大号</span></div></div>
+      <div class="set-row">字体大小<div class="seg" id="seg-fs"><span data-fs="sm">小号</span><span data-fs="md" class="on">标准</span><span data-fs="lg">大号</span></div></div>
     </div>
     <div class="set-group" id="admin-entry" style="display:none;">
       <div class="set-row">
@@ -536,7 +556,7 @@
 
   <!-- ===== 管理员：账号管理（全部账号查看 / 审批 / 删除） ===== -->
   <div class="view" id="view-admin">
-    <div class="topbar" style="background:#fff;color:var(--text);">
+    <div class="topbar" style="background:var(--card);color:var(--text);">
       <div class="row">
         <div class="back" onclick="goSettings()">‹</div>
         <div style="font-size:17px;font-weight:600;">账号管理</div>
@@ -556,7 +576,7 @@
 
   <!-- ===== 上传题库 ===== -->
   <div class="view" id="view-import">
-    <div class="topbar" style="background:#fff;color:var(--text);">
+    <div class="topbar" style="background:var(--card);color:var(--text);">
       <div class="row">
         <div class="back" onclick="goHome()">‹</div>
         <div style="font-size:17px;font-weight:600;">上传题库</div>
@@ -587,7 +607,7 @@
 
   <!-- ===== 新建题库 ===== -->
   <div class="view" id="view-new-deck">
-    <div class="topbar" style="background:#fff;color:var(--text);">
+    <div class="topbar" style="background:var(--card);color:var(--text);">
       <div class="row">
         <div class="back" onclick="goHome()">‹</div>
         <div style="font-size:17px;font-weight:600;">新建题库</div>
@@ -607,7 +627,7 @@
 
   <!-- ===== 手动录题 ===== -->
   <div class="view" id="view-add-question">
-    <div class="topbar" style="background:#fff;color:var(--text);">
+    <div class="topbar" style="background:var(--card);color:var(--text);">
       <div class="row">
         <div class="back" onclick="backFromAddQuestion()">‹</div>
         <div style="font-size:17px;font-weight:600;">录入题目</div>
@@ -669,7 +689,6 @@
         <div class="t">及格分数<div class="sub">留空或填 0 表示不判断及格</div></div>
         <input type="number" id="exam-pass" min="0" value="0">
       </div>
-      <div class="set-row">选项乱序<div class="switch" id="exam-shuffle" onclick="toggleExamShuffle()"></div></div>
     </div>
 
     <div class="section">
@@ -710,7 +729,7 @@
 
   <!-- ===== 模拟考试 · 答题卡 ===== -->
   <div class="view" id="view-exam-sheet">
-    <div class="topbar" style="background:#fff;color:var(--text);">
+    <div class="topbar" style="background:var(--card);color:var(--text);">
       <div class="row">
         <div class="back" onclick="renderExamQuestion()">‹</div>
         <div style="font-size:17px;font-weight:600;">答题卡</div>
@@ -789,6 +808,10 @@ const state = {
   wrongCount: 0,
   picked: [],      // 多选题当前勾选的选项标号
   wrongStreak: 3,  // 连续答对几次自动移出错题本（0=不移除）
+  autoNext: true,      // 答对后自动跳下一题
+  shuffleOptions: true,// 选项乱序（练习与考试统一生效）
+  theme: "day",        // 主题：day 日间 / night 夜间 / eyebrow 护眼
+  fontSize: "md",      // 字号：sm 小号 / md 标准 / lg 大号
   qtype: null,     // 当前练习限定的题型（错题分组进入时使用）
   stats: null,     // 错题/收藏数量统计
   sessionResults: {},  // 本轮作答覆盖层：{题目id: 'correct'|'wrong'}，仅用于答题卡本轮上色，不写后端
@@ -1412,7 +1435,9 @@ function renderQuestion() {
   optsBox.style.display = q.options.length ? "flex" : "none";
   if (q.options.length) {
     const clickFn = q.type === "multi" ? "toggleMulti" : "chooseOption";
-    optsBox.innerHTML = q.options.map(o => `
+    // 选项乱序：仅打乱展示顺序，判分仍按原标号比对；判断题不走此列表
+    const opts = state.shuffleOptions ? shuffle([...q.options]) : q.options;
+    optsBox.innerHTML = opts.map(o => `
       <div class="opt" data-label="${o.label}" onclick="${clickFn}('${o.label}')">
         <div class="lab">${o.label}</div><div>${o.text}</div>
       </div>`).join("");
@@ -1591,9 +1616,10 @@ async function submitAnswer(label) {
   });
   saveProgress();
 
-  // 答对：停留约 1 秒后自动跳下一题；答错：出现“下一题”按钮手动翻页
+  // 答对：按设置决定自动跳下一题或手动翻页；答错：出现“下一题”按钮手动翻页
   if (result.correct === true) {
-    setTimeout(nextQuestion, 1000);
+    if (state.autoNext) setTimeout(nextQuestion, 1000);
+    else document.getElementById("next-box").style.display = "block";
   } else if (result.correct === false) {
     document.getElementById("next-box").style.display = "block";
   }
@@ -1974,6 +2000,43 @@ function goQuiz() { go("view-quiz"); }
 
 /* ================= 设置：错题自动移出阈值 ================= */
 /* 从后端拉取设置，回填“连续做对几次移出”控件 */
+/* 保存单个设置项到后端（键值对，跟随账号多端同步） */
+function saveSetting(key, value) {
+  api("/api/settings", {
+    method: "PUT", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ key, value: String(value) })
+  });
+}
+
+/* 应用主题：在 <html> 上挂主题类，CSS 变量随之覆盖 */
+function applyTheme() {
+  const root = document.documentElement;
+  root.classList.remove("theme-day", "theme-night", "theme-eyebrow");
+  root.classList.add("theme-" + state.theme);
+  localStorage.setItem("theme", state.theme);
+}
+
+/* 应用字号：在 .phone 上挂档位类，整体缩放 */
+function applyFontSize() {
+  const phone = document.querySelector(".phone");
+  if (!phone) return;
+  phone.classList.remove("fs-sm", "fs-md", "fs-lg");
+  phone.classList.add("fs-" + state.fontSize);
+  localStorage.setItem("fontSize", state.fontSize);
+}
+
+/* 同步设置页控件的勾选/选中样式到当前状态 */
+function syncSettingUI() {
+  const autonext = document.getElementById("sw-autonext");
+  if (autonext) autonext.classList.toggle("on", state.autoNext);
+  const shuffle = document.getElementById("sw-shuffle");
+  if (shuffle) shuffle.classList.toggle("on", state.shuffleOptions);
+  document.querySelectorAll("#seg-theme span").forEach(el =>
+    el.classList.toggle("on", el.dataset.theme === state.theme));
+  document.querySelectorAll("#seg-fs span").forEach(el =>
+    el.classList.toggle("on", el.dataset.fs === state.fontSize));
+}
+
 async function loadSettings() {
   const nameEl = document.getElementById("settings-username");
   if (nameEl) nameEl.textContent = state.username || "-";
@@ -1984,7 +2047,45 @@ async function loadSettings() {
     const n = parseInt(s.wrong_remove_streak, 10);
     state.wrongStreak = Number.isNaN(n) ? 3 : Math.max(0, Math.min(10, n));
     document.getElementById("wrong-streak-num").textContent = state.wrongStreak;
-  } catch (e) { /* 拉取失败时保持默认 3 */ }
+    // 行为开关：未存过时默认开启（"0" 视为关闭）
+    state.autoNext = s.auto_next !== "0";
+    state.shuffleOptions = s.shuffle_options !== "0";
+    // 主题与字号：非法值回退默认
+    state.theme = ["day", "night", "eyebrow"].includes(s.theme) ? s.theme : "day";
+    state.fontSize = ["sm", "md", "lg"].includes(s.font_size) ? s.font_size : "md";
+    applyTheme();
+    applyFontSize();
+    syncSettingUI();
+  } catch (e) { /* 拉取失败时保持本地兜底默认 */ }
+}
+
+/* ===== 设置项切换 ===== */
+function toggleAutoNext() {
+  state.autoNext = !state.autoNext;
+  saveSetting("auto_next", state.autoNext ? "1" : "0");
+  syncSettingUI();
+}
+
+function toggleShuffle() {
+  state.shuffleOptions = !state.shuffleOptions;
+  saveSetting("shuffle_options", state.shuffleOptions ? "1" : "0");
+  syncSettingUI();
+}
+
+function setTheme(theme) {
+  if (!["day", "night", "eyebrow"].includes(theme)) return;
+  state.theme = theme;
+  saveSetting("theme", theme);
+  applyTheme();
+  syncSettingUI();
+}
+
+function setFontSize(fs) {
+  if (!["sm", "md", "lg"].includes(fs)) return;
+  state.fontSize = fs;
+  saveSetting("font_size", fs);
+  applyFontSize();
+  syncSettingUI();
 }
 
 /* 退出登录：清除本地凭证并回到登录页 */
@@ -2077,7 +2178,7 @@ async function loadUsers() {
     const isSelf = state.currentId === u.id;
     const roleTag = u.role === "admin"
       ? `<span style="color:#2563eb;border:1px solid #2563eb;border-radius:6px;padding:1px 7px;font-size:11px;">管理员</span>`
-      : `<span style="color:#6b7280;border:1px solid #d1d5db;border-radius:6px;padding:1px 7px;font-size:11px;">普通用户</span>`;
+      : `<span style="color:var(--sub);border:1px solid var(--line);border-radius:6px;padding:1px 7px;font-size:11px;">普通用户</span>`;
     const statusTag = u.status === "pending"
       ? `<span style="color:#d97706;border:1px solid #d97706;border-radius:6px;padding:1px 7px;font-size:11px;">待审核</span>`
       : `<span style="color:#16a34a;border:1px solid #16a34a;border-radius:6px;padding:1px 7px;font-size:11px;">已通过</span>`;
@@ -2363,10 +2464,6 @@ function updateExamSummary() {
   document.getElementById("exam-total-score").textContent = fmtNum(totalS);
 }
 
-function toggleExamShuffle() {
-  document.getElementById("exam-shuffle").classList.toggle("on");
-}
-
 /* 开始考试：按题型随机抽题、组卷、启动倒计时 */
 function startExam() {
   const counts = {}, scores = {};
@@ -2391,8 +2488,8 @@ function startExam() {
   exam.answers = {};
   exam.idx = 0;
 
-  // 选项乱序（仅打乱展示顺序，判分仍按原标号比对）
-  if (document.getElementById("exam-shuffle").classList.contains("on")) {
+  // 选项乱序（仅打乱展示顺序，判分仍按原标号比对），跟随全局“选项乱序”开关
+  if (state.shuffleOptions) {
     exam.questions.forEach(q => { q.options = shuffle([...q.options]); });
   }
 
@@ -2592,8 +2689,28 @@ function fmtNum(n) {
 /* ================= 初始化：已登录则进首页 ================= */
 bindSwipe();
 (async function init() {
+  // 兜底：登录前先用本地保存的主题/字号渲染，避免登录页闪现默认样式
+  const localTheme = localStorage.getItem("theme");
+  const localFs = localStorage.getItem("fontSize");
+  if (["day", "night", "eyebrow"].includes(localTheme)) state.theme = localTheme;
+  if (["sm", "md", "lg"].includes(localFs)) state.fontSize = localFs;
+  applyTheme();
+  applyFontSize();
+
   const doneBtn = document.getElementById("deck-done-btn");
   if (doneBtn) doneBtn.addEventListener("click", () => exitEdit());
+
+  // 主题 / 字号分段控件事件委托
+  const segTheme = document.getElementById("seg-theme");
+  if (segTheme) segTheme.addEventListener("click", (e) => {
+    const t = e.target.closest("[data-theme]");
+    if (t) setTheme(t.dataset.theme);
+  });
+  const segFs = document.getElementById("seg-fs");
+  if (segFs) segFs.addEventListener("click", (e) => {
+    const f = e.target.closest("[data-fs]");
+    if (f) setFontSize(f.dataset.fs);
+  });
 
   // 重命名弹窗：取消 / 保存 / 点遮罩关闭 / 回车提交 / Esc 关闭
   const renameMask = document.getElementById("rename-mask");
@@ -2611,6 +2728,8 @@ bindSwipe();
   if (!state.token) { go("view-login"); return; }
   try {
     await goHome();
+    // 启动即拉取个人设置，保证答题页的自动跳题、乱序等开关按后端状态生效
+    await loadSettings();
     // 拉取当前身份，刷新角色（兼容老登录态本地未存 role 的情况）
     const me = await api("/api/me");
     state.username = me.username;
