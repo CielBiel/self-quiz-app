@@ -699,6 +699,7 @@ const state = {
   qtype: null,     // 当前练习限定的题型（错题分组进入时使用）
   stats: null,     // 错题/收藏数量统计
   sessionResults: {},  // 本轮作答覆盖层：{题目id: 'correct'|'wrong'}，仅用于答题卡本轮上色，不写后端
+  answers: {},         // 本轮每题作答记录：{题目id: {answer, correct, times, accuracy, streak, is_wrong}}，用于切题回来恢复结果并锁定
 };
 
 const TYPE_LABEL = { single: "单选", multi: "多选", judge: "判断", blank: "填空", calc: "计算", essay: "问答" };
@@ -717,7 +718,7 @@ function saveProgress() {
     order: state.questions.map(q => q.id),
     idx: state.idx,
     correctCount: state.correctCount, wrongCount: state.wrongCount,
-    sessionResults: state.sessionResults, viewMode: state.viewMode,
+    sessionResults: state.sessionResults, answers: state.answers, viewMode: state.viewMode,
     savedAt: Date.now(),
   };
   try { localStorage.setItem(progressKey(state.deckId), JSON.stringify(data)); } catch (e) { /* 隐私模式等异常时忽略 */ }
@@ -1071,6 +1072,7 @@ async function startPractice(mode, qtype, resume = false) {
         state.correctCount = p.correctCount || 0;
         state.wrongCount = p.wrongCount || 0;
         state.sessionResults = p.sessionResults || {};
+        state.answers = p.answers || {};
         state.viewMode = p.viewMode || "answer";
         restored = true;
       }
@@ -1083,6 +1085,7 @@ async function startPractice(mode, qtype, resume = false) {
     state.viewMode = "answer";
     state.correctCount = 0; state.wrongCount = 0;
     state.sessionResults = {};
+    state.answers = {};
   }
 
   state.questions = list;
@@ -1093,9 +1096,43 @@ async function startPractice(mode, qtype, resume = false) {
 }
 
 /* ================= 渲染单题 ================= */
+/* 给选项/判断按钮上色：正确项标绿，误选项标红；没选的错误项保持中性 */
+function paintOptions(q, userLabel) {
+  const correctSet = (q.answer || "").match(/[A-H对错]/g) || [];
+  const userSet = (userLabel || "").match(/[A-H对错]/g) || [];
+  document.querySelectorAll("#q-opts .opt, #judge-box .opt").forEach(el => {
+    el.classList.remove("sel", "right", "wrong");
+    const lab = el.dataset.label;
+    if (correctSet.includes(lab)) el.classList.add("right");
+    else if (userSet.includes(lab)) el.classList.add("wrong");
+  });
+}
+
+/* 已答题：恢复答案行、统计与解析，并锁定选项不可再点 */
+function showAnswered(q, ans) {
+  state.answered = true;
+  paintOptions(q, ans.answer);
+  // 锁定：移除点击事件，避免切题回来重复作答、重复累计次数
+  document.querySelectorAll("#q-opts .opt, #judge-box .opt").forEach(el => {
+    el.onclick = null;
+    el.removeAttribute("onclick");
+  });
+  document.getElementById("q-answer").style.display = "block";
+  document.getElementById("q-answer").innerHTML = `正确答案 <b class="ok">${q.answer}</b>　你选择 ${ans.answer}`;
+  const stat = document.getElementById("q-stat");
+  stat.style.display = "flex";
+  stat.innerHTML = `<span>作答 ${ans.times} 次</span><span>正确率 ${ans.accuracy}%</span>`;
+  const box = document.getElementById("q-analysis-box");
+  box.style.display = "block";
+  document.getElementById("q-analysis").textContent = q.analysis || q.answer || "（暂无解析）";
+  document.getElementById("submit-box").style.display = "none";
+  document.getElementById("next-box").style.display = "block";
+}
+
 function renderQuestion() {
   const q = state.questions[state.idx];
-  state.answered = false;
+  const ans = state.answers[q.id];  // 本轮已作答记录，存在则恢复结果并锁定
+  state.answered = !!ans;
   state.picked = [];
 
   document.getElementById("q-content").innerHTML =
@@ -1114,10 +1151,10 @@ function renderQuestion() {
         <div class="lab">${o.label}</div><div>${o.text}</div>
       </div>`).join("");
   }
-  // 判断题：显示 对/错 按钮；先清掉上一题残留的对错/勾选样式，未作答保持白色中性态
+  // 判断题：显示 对/错 按钮；先清掉上一题残留的对错/勾选样式
   judgeBox.querySelectorAll(".opt").forEach(el => {
     el.classList.remove("right", "wrong", "sel");
-    el.onclick = () => chooseJudge(el.dataset.label);  // 恢复可点（背题模式会解绑）
+    el.onclick = () => chooseJudge(el.dataset.label);
   });
   judgeBox.style.display = q.type === "judge" ? "flex" : "none";
   // 计算 / 问答：查看参考答案；填空：输入后对照
@@ -1126,12 +1163,17 @@ function renderQuestion() {
   blankBox.style.display = q.type === "blank" ? "block" : "none";
   document.getElementById("blank-input").value = "";
 
-  // 隐藏判分与解析，等待作答
-  document.getElementById("q-answer").style.display = "none";
-  document.getElementById("q-stat").style.display = "none";
-  document.getElementById("q-analysis-box").style.display = "none";
-  document.getElementById("submit-box").style.display = q.type === "multi" ? "block" : "none";
-  document.getElementById("next-box").style.display = "none";
+  if (ans) {
+    // 本轮已答：恢复判分结果并锁定
+    showAnswered(q, ans);
+  } else {
+    // 未答：隐藏判分与解析，等待作答
+    document.getElementById("q-answer").style.display = "none";
+    document.getElementById("q-stat").style.display = "none";
+    document.getElementById("q-analysis-box").style.display = "none";
+    document.getElementById("submit-box").style.display = q.type === "multi" ? "block" : "none";
+    document.getElementById("next-box").style.display = "none";
+  }
   document.getElementById("ab-fav").querySelector(".ai").textContent = q.record.is_favorite ? "★" : "☆";
   document.getElementById("ab-correct").textContent = state.correctCount;
   document.getElementById("ab-wrong").textContent = state.wrongCount;
@@ -1241,26 +1283,22 @@ async function submitAnswer(label) {
   if (result.removed) state.questions.splice(state.idx, 1);
 
   // 渲染判分：正确项标绿，误选项标红（兼容单选/多选/判断）
-  const correctSet = (q.answer || "").match(/[A-H对错]/g) || [];
-  const userSet = (label || "").match(/[A-H对错]/g) || [];
-  document.querySelectorAll("#q-opts .opt, #judge-box .opt").forEach(el => {
-    // 先清除勾选态与上一轮残留的对错色，避免蓝色压住绿/红
-    el.classList.remove("sel", "right", "wrong");
-    const lab = el.dataset.label;
-    if (correctSet.includes(lab)) {
-      // 正确项全部标绿（含漏选的）
-      el.classList.add("right");
-    } else if (userSet.includes(lab)) {
-      // 仅误选的错误项标红；没选的错误项保持白色
-      el.classList.add("wrong");
-    }
-  });
+  paintOptions(q, label);
+
   if (result.correct === false) {
     state.wrongCount++;
     state.sessionResults[q.id] = "wrong";
   } else if (result.correct === true) {
     state.correctCount++;
     state.sessionResults[q.id] = "correct";
+  }
+
+  // 记录本轮作答结果，供切题回来恢复并锁定；主观题不判分则不记录
+  if (result.correct === true || result.correct === false) {
+    state.answers[q.id] = {
+      answer: label, correct: result.correct, times: result.times,
+      accuracy: result.accuracy, streak: result.streak, is_wrong: result.is_wrong
+    };
   }
 
   // 答案与统计
@@ -1279,8 +1317,12 @@ async function submitAnswer(label) {
   document.getElementById("ab-correct").textContent = state.correctCount;
   document.getElementById("ab-wrong").textContent = state.wrongCount;
 
-  // 判分后隐藏多选提交按钮，避免重复提交
+  // 判分后隐藏多选提交按钮，并锁定选项，避免重复提交
   document.getElementById("submit-box").style.display = "none";
+  document.querySelectorAll("#q-opts .opt, #judge-box .opt").forEach(el => {
+    el.onclick = null;
+    el.removeAttribute("onclick");
+  });
   saveProgress();
 
   // 答对：停留约 1 秒后自动跳下一题；答错：出现“下一题”按钮手动翻页
@@ -1645,6 +1687,7 @@ function restartPractice() {
     state.correctCount = 0; state.wrongCount = 0; state.idx = 0;
     state.viewMode = "answer";
     state.sessionResults = {};  // 清空本轮答题卡上色记录，网格全部回白
+    state.answers = {};         // 清空本轮作答记录与锁定状态
     // 清本地缓存作答状态，避免界面残留旧颜色（不写后端）；record 判空兜底
     state.questions.forEach(q => {
       q.record = Object.assign(defaultRecord(), q.record || {});
