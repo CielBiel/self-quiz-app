@@ -121,10 +121,10 @@ def health():
 def login(body: LoginBody):
     user = auth.verify_login(body.username, body.password)
     if not user:
-        raise HTTPException(status_code=401, detail="用户名或密码错误")
+        raise HTTPException(status_code=401, detail="名字或密码错误")
     if user["status"] != "active":
         raise HTTPException(status_code=403, detail="账号待审核，请联系管理员通过后再登录")
-    return {"token": auth.create_token(user), "id": user["id"], "username": user["username"], "role": user["role"]}
+    return {"token": auth.create_token(user), "id": user["id"], "username": user["username"], "nickname": user["nickname"], "role": user["role"]}
 
 
 @app.post("/api/register")
@@ -140,7 +140,7 @@ def register(body: LoginBody):
 @app.get("/api/me", dependencies=[Depends(auth.require_auth)])
 def get_me(current: dict = Depends(auth.require_auth)):
     """返回当前登录账号信息（供前端刷新角色身份）。"""
-    return {"id": current["id"], "username": current["username"], "role": current["role"]}
+    return {"id": current["id"], "username": current["username"], "nickname": current["nickname"], "role": current["role"]}
 
 
 # ---------- 归属校验辅助 ----------
@@ -915,9 +915,9 @@ def send_friend_request(body: FriendRequestBody, current: dict = Depends(auth.re
     """按登录用户名精确搜索并发起好友申请。"""
     username = body.username.strip()
     if not username:
-        raise HTTPException(status_code=400, detail="请输入对方用户名")
+        raise HTTPException(status_code=400, detail="请输入对方名字")
     conn = database.get_conn()
-    u = conn.execute("SELECT * FROM users WHERE username=? AND status='active'", (username,)).fetchone()
+    u = conn.execute("SELECT * FROM users WHERE (username=? OR nickname=?) AND status='active'", (username, username)).fetchone()
     if not u:
         conn.close()
         raise HTTPException(status_code=404, detail="未找到该用户")

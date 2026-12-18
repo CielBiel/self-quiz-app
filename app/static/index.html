@@ -327,8 +327,8 @@
       <!-- 登录表单 -->
       <div id="login-form" style="margin-top:28px;">
         <div class="field">
-          <label>用户名</label>
-          <input type="text" id="login-name" placeholder="请输入用户名" autocomplete="username">
+          <label>名字</label>
+          <input type="text" id="login-name" placeholder="请输入名字" autocomplete="username">
         </div>
         <div class="field">
           <label>登录密码</label>
@@ -343,8 +343,8 @@
       <!-- 注册表单 -->
       <div id="register-form" style="margin-top:28px;display:none;">
         <div class="field">
-          <label>用户名</label>
-          <input type="text" id="reg-name" placeholder="设置用户名" autocomplete="username">
+          <label>名字</label>
+          <input type="text" id="reg-name" placeholder="设置名字" autocomplete="username">
         </div>
         <div class="field">
           <label>设置密码（至少 6 位）</label>
@@ -433,7 +433,7 @@
       </div>
     </div>
     <div class="search-box">
-      <input type="text" id="friend-search-input" placeholder="输入对方用户名添加好友" />
+      <input type="text" id="friend-search-input" placeholder="输入对方名字添加好友" />
       <button onclick="sendFriendRequest()">添加</button>
     </div>
     <div class="section" id="friend-request-box" style="display:none;">
@@ -1231,16 +1231,17 @@ async function doLogin() {
   const name = document.getElementById("login-name").value.trim();
   const pwd = document.getElementById("login-pwd").value;
   const errEl = document.getElementById("login-err");
-  if (!name) { errEl.textContent = "请输入用户名"; return; }
+  if (!name) { errEl.textContent = "请输入名字"; return; }
   try {
     const resp = await fetch("/api/login", {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ username: name, password: pwd })
     });
     const data = await resp.json();
-    if (!resp.ok) { errEl.style.color = ""; errEl.textContent = data.detail || "用户名或密码错误"; return; }
+    if (!resp.ok) { errEl.style.color = ""; errEl.textContent = data.detail || "名字或密码错误"; return; }
     state.token = data.token;
     state.username = data.username;
+    state.nickname = data.nickname || data.username;
     state.role = data.role || "user";
     state.currentId = data.id ?? null;
     localStorage.setItem("token", data.token);
@@ -1257,7 +1258,7 @@ async function doRegister() {
   const pwd = document.getElementById("reg-pwd").value;
   const pwd2 = document.getElementById("reg-pwd2").value;
   const errEl = document.getElementById("login-err");
-  if (!name) { errEl.textContent = "请输入用户名"; return; }
+  if (!name) { errEl.textContent = "请输入名字"; return; }
   if (pwd.length < 6) { errEl.textContent = "密码至少 6 位"; return; }
   if (pwd !== pwd2) { errEl.textContent = "两次输入的密码不一致"; return; }
   try {
@@ -2407,7 +2408,7 @@ function togglePrivacy(key) {
 
 async function loadSettings() {
   const nameEl = document.getElementById("settings-username");
-  if (nameEl) nameEl.textContent = state.username || "-";
+  if (nameEl) nameEl.textContent = state.nickname || state.username || "-";
   try {
     const s = await api("/api/settings");
     const n = parseInt(s.wrong_remove_streak, 10);
@@ -2548,7 +2549,7 @@ async function loadFriends() {
   try {
     const friends = await api("/api/friends");
     if (!friends.length) {
-      box.innerHTML = `<div class="muted" style="padding:12px 0;">还没有好友，在上方输入用户名添加。</div>`;
+      box.innerHTML = `<div class="muted" style="padding:12px 0;">还没有好友，在上方输入名字添加。</div>`;
       return;
     }
     box.innerHTML = friends.map(f => `
@@ -2556,7 +2557,6 @@ async function loadFriends() {
         <div class="avatar-circle sm" onclick="openUserProfile(${f.id})">${f.avatar ? `<img src="${avatarUrl(f.avatar)}" alt="头像">` : "👤"}</div>
         <div class="fr-main" onclick="openUserProfile(${f.id})">
           <div class="fr-name">${escapeHtml(f.nickname || f.username)}</div>
-          <div class="fr-meta">${escapeHtml(f.username)}</div>
           <div class="fr-meta">${escapeHtml(statsSummary(f.stats))}</div>
         </div>
         <div class="fr-actions">
@@ -2581,7 +2581,6 @@ async function loadFriendRequests() {
         <div class="avatar-circle sm">${r.avatar ? `<img src="${avatarUrl(r.avatar)}" alt="头像">` : "👤"}</div>
         <div class="fr-main">
           <div class="fr-name">${escapeHtml(r.nickname || r.username)}</div>
-          <div class="fr-meta">${escapeHtml(r.username)}</div>
         </div>
         <div class="fr-actions">
           <button class="ok" onclick="approveFriend(${r.id})">同意</button>
@@ -2595,7 +2594,7 @@ async function loadFriendRequests() {
 async function sendFriendRequest() {
   const input = document.getElementById("friend-search-input");
   const username = input.value.trim();
-  if (!username) { alert("请输入对方用户名"); return; }
+  if (!username) { alert("请输入对方名字"); return; }
   try {
     await api("/api/friends/request", {
       method: "POST", headers: { "Content-Type": "application/json" },
@@ -2860,7 +2859,7 @@ async function loadUsers() {
           <span style="font-weight:600;">${escapeHtml(name)}</span>
           ${roleTag}${statusTag}
         </div>
-        <div class="muted" style="font-size:12px;margin-top:5px;">登录名 ${escapeHtml(u.username)} · ${u.deck_count ?? 0} 套题库 · ${escapeHtml(u.created_at || "-")}</div>
+        <div class="muted" style="font-size:12px;margin-top:5px;">${u.deck_count ?? 0} 套题库 · ${escapeHtml(u.created_at || "-")}</div>
       </div>
       <div style="display:flex;gap:8px;flex-shrink:0;">${approveBtn}${delBtn}</div>
     </div>`;
@@ -2909,7 +2908,7 @@ async function loadProfileRequests() {
     <div class="req-card">
       <div class="avatar-circle sm">${av}</div>
       <div class="req-main">
-        <div class="req-title">${escapeHtml(who)} <span class="muted">（登录名 ${escapeHtml(r.username)}）</span></div>
+        <div class="req-title">${escapeHtml(who)}</div>
         <div class="req-meta">${isAvatar ? "头像申请" : "昵称申请"} · ${content} · ${escapeHtml(r.created_at || "-")}</div>
       </div>
       <div class="req-actions">
@@ -3455,6 +3454,7 @@ bindSwipe();
     // 拉取当前身份，刷新角色（兼容老登录态本地未存 role 的情况）
     const me = await api("/api/me");
     state.username = me.username;
+    state.nickname = me.nickname || me.username;
     state.role = me.role || "user";
     state.currentId = me.id;
     localStorage.setItem("username", me.username);

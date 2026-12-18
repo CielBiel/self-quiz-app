@@ -116,13 +116,13 @@ def create_user(username: str, password: str, role: str = "user", status: str = 
     if status not in ("pending", "active"):
         status = "pending"
     conn = get_conn()
-    exists = conn.execute("SELECT id FROM users WHERE username=?", (username,)).fetchone()
+    exists = conn.execute("SELECT id FROM users WHERE username=? OR nickname=?", (username, username)).fetchone()
     if exists:
         conn.close()
-        raise ValueError("该用户名已存在")
+        raise ValueError("该名字已存在")
     cur = conn.execute(
-        "INSERT INTO users(username, password_hash, role, status) VALUES(?, ?, ?, ?)",
-        (username, hash_password(password), role, status),
+        "INSERT INTO users(username, nickname, password_hash, role, status) VALUES(?, ?, ?, ?, ?)",
+        (username, username, hash_password(password), role, status),
     )
     conn.commit()
     uid = cur.lastrowid

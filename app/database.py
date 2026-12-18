@@ -172,6 +172,9 @@ def init_db() -> None:
     if "avatar" not in user_cols:
         cur.execute("ALTER TABLE users ADD COLUMN avatar TEXT NOT NULL DEFAULT ''")
 
+    # ---- 旧库兼容：历史账号昵称已与登录名不一致时，以昵称为准对齐登录名 ----
+    cur.execute("UPDATE users SET username=nickname WHERE nickname<>'' AND nickname<>username")
+
     # ---- 旧库兼容迁移：老库 records 表没有 streak 列时补齐 ----
     columns = {row["name"] for row in cur.execute("PRAGMA table_info(records)").fetchall()}
     if "streak" not in columns:
