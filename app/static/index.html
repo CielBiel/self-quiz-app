@@ -223,22 +223,50 @@
 <body>
 <div class="phone">
 
-  <!-- ===== 登录 ===== -->
+  <!-- ===== 登录 / 注册 ===== -->
   <div class="view active" id="view-login">
     <div class="box">
       <h1>自用刷题工具</h1>
-      <p class="muted">登录后开始练习，数据保存在自己的后端。</p>
-      <div class="field" style="margin-top:28px;">
-        <label>用户名</label>
-        <input type="text" id="login-name" placeholder="请输入用户名" autocomplete="username">
+      <p class="muted" id="login-sub">登录后开始练习，数据保存在自己的后端。</p>
+
+      <!-- 登录表单 -->
+      <div id="login-form" style="margin-top:28px;">
+        <div class="field">
+          <label>用户名</label>
+          <input type="text" id="login-name" placeholder="请输入用户名" autocomplete="username">
+        </div>
+        <div class="field">
+          <label>登录密码</label>
+          <input type="password" id="login-pwd" placeholder="请输入密码" autocomplete="current-password">
+        </div>
+        <button class="btn primary" onclick="doLogin()">登 录</button>
+        <p class="muted" style="text-align:center;margin-top:18px;font-size:13px;">
+          没有账号？<a href="javascript:;" onclick="switchAuthForm('register')">申请注册</a>
+        </p>
       </div>
-      <div class="field">
-        <label>登录密码</label>
-        <input type="password" id="login-pwd" placeholder="请输入密码" autocomplete="current-password">
+
+      <!-- 注册表单 -->
+      <div id="register-form" style="margin-top:28px;display:none;">
+        <div class="field">
+          <label>用户名</label>
+          <input type="text" id="reg-name" placeholder="设置用户名" autocomplete="username">
+        </div>
+        <div class="field">
+          <label>设置密码（至少 6 位）</label>
+          <input type="password" id="reg-pwd" placeholder="设置登录密码" autocomplete="new-password">
+        </div>
+        <div class="field">
+          <label>确认密码</label>
+          <input type="password" id="reg-pwd2" placeholder="再次输入密码" autocomplete="new-password">
+        </div>
+        <button class="btn primary" onclick="doRegister()">注 册</button>
+        <p class="muted" style="text-align:center;margin-top:18px;font-size:13px;">
+          已有账号？<a href="javascript:;" onclick="switchAuthForm('login')">返回登录</a>
+        </p>
       </div>
-      <button class="btn primary" onclick="doLogin()">登 录</button>
+
       <div class="err" id="login-err"></div>
-      <p class="muted" style="text-align:center;margin-top:24px;font-size:12px;">v3.1 答题卡修复版</p>
+      <p class="muted" style="text-align:center;margin-top:24px;font-size:12px;">v3.2 账号审批版</p>
     </div>
   </div>
 
@@ -468,6 +496,12 @@
       </div>
       <div class="set-row">字体大小<div class="seg"><span>小号</span><span class="on">标准</span><span>大号</span></div></div>
     </div>
+    <div class="set-group" id="admin-entry" style="display:none;">
+      <div class="set-row">
+        <div><div>账号审批</div><div class="sub">通过或拒绝待审核的注册申请</div></div>
+        <button class="btn outline" onclick="goAdmin()">管理</button>
+      </div>
+    </div>
     <div class="set-group">
       <div class="set-row">当前账号<span id="settings-username" style="font-weight:600;margin-left:auto;"></span></div>
       <div class="set-row"><button class="btn outline" onclick="logout()">退出登录</button></div>
@@ -481,6 +515,21 @@
         <button class="btn primary" onclick="changePassword()">保存密码</button>
         <div class="err" id="pwd-msg"></div>
       </div>
+    </div>
+  </div>
+
+  <!-- ===== 管理员：账号审批 ===== -->
+  <div class="view" id="view-admin">
+    <div class="topbar" style="background:#fff;color:var(--text);">
+      <div class="row">
+        <div class="back" onclick="goSettings()">‹</div>
+        <div style="font-size:17px;font-weight:600;">账号审批</div>
+      </div>
+    </div>
+    <div class="section">
+      <div class="muted" style="font-size:13px;margin:4px 2px 12px;">以下账号已提交注册，等待你通过后即可登录；拒绝则删除该申请。</div>
+      <div id="pending-list"></div>
+      <div id="pending-empty" class="muted" style="text-align:center;padding:40px 0;display:none;">暂无待审核的注册申请</div>
     </div>
   </div>
 
@@ -691,6 +740,7 @@
 const state = {
   token: localStorage.getItem("token") || "",
   username: localStorage.getItem("username") || "",
+  role: localStorage.getItem("role") || "user",   // admin 管理员 / user 普通用户
   deckId: null,
   deckName: "",
   questions: [],   // 当前练习的题目数组
@@ -758,8 +808,10 @@ async function api(path, options = {}) {
     // 登录态失效：清除本地凭证并回到登录页，不再整页刷新，避免反复重载闪烁
     localStorage.removeItem("token");
     localStorage.removeItem("username");
+    localStorage.removeItem("role");
     state.token = "";
     state.username = "";
+    state.role = "user";
     go("view-login");
     throw new Error("登录已失效，请重新登录");
   }
@@ -789,6 +841,7 @@ const NAV_PARENT = {
   "view-edit": "view-quiz",
   "view-wrong": "view-deck",
   "view-settings": "view-home",
+  "view-admin": "view-settings",
   "view-import": "view-home",
   "view-new-deck": "view-home",
   "view-add-question": "view-deck",
@@ -862,7 +915,19 @@ function onNavPopState() {
 }
 window.addEventListener("popstate", onNavPopState);
 
-/* ================= 登录 ================= */
+/* ================= 登录 / 注册 ================= */
+// 切换登录 / 注册表单模式
+function switchAuthForm(mode) {
+  const errEl = document.getElementById("login-err");
+  errEl.textContent = "";
+  errEl.style.color = "";
+  document.getElementById("login-form").style.display = mode === "login" ? "" : "none";
+  document.getElementById("register-form").style.display = mode === "register" ? "" : "none";
+  document.getElementById("login-sub").textContent = mode === "register"
+    ? "提交申请后，需管理员审核通过才能登录。"
+    : "登录后开始练习，数据保存在自己的后端。";
+}
+
 async function doLogin() {
   const name = document.getElementById("login-name").value.trim();
   const pwd = document.getElementById("login-pwd").value;
@@ -874,13 +939,42 @@ async function doLogin() {
       body: JSON.stringify({ username: name, password: pwd })
     });
     const data = await resp.json();
-    if (!resp.ok) { errEl.textContent = data.detail || "用户名或密码错误"; return; }
+    if (!resp.ok) { errEl.style.color = ""; errEl.textContent = data.detail || "用户名或密码错误"; return; }
     state.token = data.token;
     state.username = data.username;
+    state.role = data.role || "user";
     localStorage.setItem("token", data.token);
     localStorage.setItem("username", data.username);
+    localStorage.setItem("role", state.role);
     goHome();
   } catch (e) {
+    errEl.textContent = "网络错误：" + e.message;
+  }
+}
+
+async function doRegister() {
+  const name = document.getElementById("reg-name").value.trim();
+  const pwd = document.getElementById("reg-pwd").value;
+  const pwd2 = document.getElementById("reg-pwd2").value;
+  const errEl = document.getElementById("login-err");
+  if (!name) { errEl.textContent = "请输入用户名"; return; }
+  if (pwd.length < 6) { errEl.textContent = "密码至少 6 位"; return; }
+  if (pwd !== pwd2) { errEl.textContent = "两次输入的密码不一致"; return; }
+  try {
+    const resp = await fetch("/api/register", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: name, password: pwd })
+    });
+    const data = await resp.json();
+    if (!resp.ok) { errEl.style.color = ""; errEl.textContent = data.detail || "注册失败"; return; }
+    // 注册成功：先切回登录页，再写提示（切换表单会清空错误框，故顺序不能反）
+    switchAuthForm("login");
+    document.getElementById("login-name").value = name;
+    document.getElementById("login-pwd").value = "";
+    errEl.style.color = "var(--green, #16a34a)";
+    errEl.textContent = data.message || "注册成功，等待管理员审核";
+  } catch (e) {
+    errEl.style.color = "";
     errEl.textContent = "网络错误：" + e.message;
   }
 }
@@ -1799,6 +1893,8 @@ function goQuiz() { go("view-quiz"); }
 async function loadSettings() {
   const nameEl = document.getElementById("settings-username");
   if (nameEl) nameEl.textContent = state.username || "-";
+  const adminEntry = document.getElementById("admin-entry");
+  if (adminEntry) adminEntry.style.display = state.role === "admin" ? "" : "none";
   try {
     const s = await api("/api/settings");
     const n = parseInt(s.wrong_remove_streak, 10);
@@ -1812,8 +1908,10 @@ function logout() {
   if (!confirm("确定退出当前账号吗？")) return;
   localStorage.removeItem("token");
   localStorage.removeItem("username");
+  localStorage.removeItem("role");
   state.token = "";
   state.username = "";
+  state.role = "user";
   go("view-login");
 }
 
@@ -1848,6 +1946,59 @@ async function changePassword() {
 }
 
 function goSettings() { loadSettings(); go("view-settings"); }
+
+/* ================= 管理员：账号审批 ================= */
+// 进入审批页并拉取待审核列表
+async function goAdmin() {
+  go("view-admin");
+  await loadPending();
+}
+
+// 拉取待审核账号并渲染
+async function loadPending() {
+  const listEl = document.getElementById("pending-list");
+  const emptyEl = document.getElementById("pending-empty");
+  let users = [];
+  try {
+    users = await api("/api/users/pending");
+  } catch (e) {
+    listEl.innerHTML = `<div class="muted" style="text-align:center;padding:24px 0;">加载失败：${escapeHtml(e.message)}</div>`;
+    emptyEl.style.display = "none";
+    return;
+  }
+  if (!users.length) {
+    listEl.innerHTML = "";
+    emptyEl.style.display = "";
+    return;
+  }
+  emptyEl.style.display = "none";
+  listEl.innerHTML = users.map(u => `
+    <div class="card" style="display:flex;align-items:center;gap:12px;padding:14px 16px;margin-bottom:10px;">
+      <div style="flex:1;min-width:0;">
+        <div style="font-weight:600;">${escapeHtml(u.username)}</div>
+        <div class="muted" style="font-size:12px;">申请时间：${escapeHtml(u.created_at || "-")}</div>
+      </div>
+      <button class="btn outline" style="color:#16a34a;" onclick="rejectPending(${u.id})">拒绝</button>
+      <button class="btn primary" onclick="approvePending(${u.id})">通过</button>
+    </div>`).join("");
+}
+
+// 通过审核：账号置为 active，之后即可登录
+async function approvePending(uid) {
+  try {
+    await api(`/api/users/${uid}/approve`, { method: "POST" });
+    await loadPending();
+  } catch (e) { alert("操作失败：" + e.message); }
+}
+
+// 拒绝申请：删除该注册记录，用户名可再次注册
+async function rejectPending(uid) {
+  if (!confirm("确定拒绝该注册申请吗？拒绝后将删除此账号。")) return;
+  try {
+    await api(`/api/users/${uid}`, { method: "DELETE" });
+    await loadPending();
+  } catch (e) { alert("操作失败：" + e.message); }
+}
 
 /* ================= 上传题库 ================= */
 function goImport() {
@@ -2327,12 +2478,22 @@ bindSwipe();
   const doneBtn = document.getElementById("deck-done-btn");
   if (doneBtn) doneBtn.addEventListener("click", () => exitEdit());
   if (!state.token) { go("view-login"); return; }
-  try { await goHome(); } catch (e) {
+  try {
+    await goHome();
+    // 拉取当前身份，刷新角色（兼容老登录态本地未存 role 的情况）
+    const me = await api("/api/me");
+    state.username = me.username;
+    state.role = me.role || "user";
+    localStorage.setItem("username", me.username);
+    localStorage.setItem("role", state.role);
+  } catch (e) {
     // 凭证失效或拉取失败：清掉残留登录态，安静停在登录页
     localStorage.removeItem("token");
     localStorage.removeItem("username");
+    localStorage.removeItem("role");
     state.token = "";
     state.username = "";
+    state.role = "user";
     go("view-login");
   }
 })();

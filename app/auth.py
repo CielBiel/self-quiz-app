@@ -52,7 +52,13 @@ def verify_password(password: str, stored: str) -> bool:
 
 
 def _row_to_user(r) -> dict:
-    return {"id": r["id"], "username": r["username"], "role": r["role"]}
+    return {
+        "id": r["id"],
+        "username": r["username"],
+        "role": r["role"],
+        "status": r["status"],
+        "created_at": r["created_at"],
+    }
 
 
 def get_user(uid: int) -> dict | None:
@@ -64,7 +70,7 @@ def get_user(uid: int) -> dict | None:
 
 
 def verify_login(username: str, password: str) -> dict | None:
-    """校验用户名+密码，成功返回账号字典，失败返回 None。"""
+    """校验用户名+密码，成功返回账号字典（含 status），失败返回 None。"""
     conn = get_conn()
     r = conn.execute("SELECT * FROM users WHERE username=?", (username.strip(),)).fetchone()
     conn.close()
@@ -81,24 +87,50 @@ def list_users() -> list[dict]:
     return [_row_to_user(r) for r in rows]
 
 
-def create_user(username: str, password: str, role: str = "user") -> int:
-    """新增账号，返回新账号 id；重名或参数不合法时抛 ValueError。"""
+def list_pending_users() -> list[dict]:
+    """列出待审核（status=pending）的账号（管理员审批用）。"""
+    conn = get_conn()
+    rows = conn.execute(
+        "SELECT * FROM users WHERE status='pending' ORDER BY id").fetchall()
+    conn.close()
+    return [_row_to_user(r) for r in rows]
+
+
+def create_user(username: str, password: str, role: str = "user", status: str = "pending") -> int:
+    """新增账号，返回新账号 id；重名或参数不合法时抛 ValueError。
+
+    status 默认 pending（自助注册待审核）；管理员后台建号可传 active。
+    """
     username = (username or "").strip()
     if not username or len(password) < 6:
         raise ValueError("用户名不能为空，密码不少于 6 位")
+    if status not in ("pending", "active"):
+        status = "pending"
     conn = get_conn()
     exists = conn.execute("SELECT id FROM users WHERE username=?", (username,)).fetchone()
     if exists:
         conn.close()
         raise ValueError("该用户名已存在")
     cur = conn.execute(
-        "INSERT INTO users(username, password_hash, role) VALUES(?, ?, ?)",
-        (username, hash_password(password), role),
+        "INSERT INTO users(username, password_hash, role, status) VALUES(?, ?, ?, ?)",
+        (username, hash_password(password), role, status),
     )
     conn.commit()
     uid = cur.lastrowid
     conn.close()
     return uid
+
+
+def approve_user(uid: int) -> None:
+    """通过审核：把账号状态置为 active；账号不存在抛 ValueError。"""
+    conn = get_conn()
+    r = conn.execute("SELECT id FROM users WHERE id=?", (uid,)).fetchone()
+    if not r:
+        conn.close()
+        raise ValueError("账号不存在")
+    conn.execute("UPDATE users SET status='active' WHERE id=?", (uid,))
+    conn.commit()
+    conn.close()
 
 
 def delete_user(uid: int) -> None:

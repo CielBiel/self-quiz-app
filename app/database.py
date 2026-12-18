@@ -27,6 +27,7 @@ def init_db() -> None:
     cur = conn.cursor()
 
     # 用户表：每个账号独立空间，role 取 admin（管理员）/ user（普通用户）
+    # status 取 pending（待管理员审核）/ active（审核通过，可正常登录）
     cur.execute(
         """
         CREATE TABLE IF NOT EXISTS users (
@@ -34,6 +35,7 @@ def init_db() -> None:
             username     TEXT NOT NULL UNIQUE,
             password_hash TEXT NOT NULL,
             role         TEXT NOT NULL DEFAULT 'user',
+            status       TEXT NOT NULL DEFAULT 'active',
             created_at   TEXT DEFAULT (datetime('now','localtime'))
         )
         """
@@ -111,6 +113,11 @@ def init_db() -> None:
         )
         """
     )
+
+    # ---- 旧库兼容迁移：老库 users 表没有 status 列时补齐，老账号默认已审核通过 ----
+    user_cols = {row["name"] for row in cur.execute("PRAGMA table_info(users)").fetchall()}
+    if "status" not in user_cols:
+        cur.execute("ALTER TABLE users ADD COLUMN status TEXT NOT NULL DEFAULT 'active'")
 
     # ---- 旧库兼容迁移：老库 records 表没有 streak 列时补齐 ----
     columns = {row["name"] for row in cur.execute("PRAGMA table_info(records)").fetchall()}

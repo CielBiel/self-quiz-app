@@ -109,7 +109,25 @@ def login(body: LoginBody):
     user = auth.verify_login(body.username, body.password)
     if not user:
         raise HTTPException(status_code=401, detail="用户名或密码错误")
+    if user["status"] != "active":
+        raise HTTPException(status_code=403, detail="账号待审核，请联系管理员通过后再登录")
     return {"token": auth.create_token(user), "username": user["username"], "role": user["role"]}
+
+
+@app.post("/api/register")
+def register(body: LoginBody):
+    """自助注册：新账号默认待审核（pending），不颁发 token，审核通过后方可登录。"""
+    try:
+        uid = auth.create_user(body.username, body.password, role="user", status="pending")
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return {"id": uid, "message": "注册成功，等待管理员审核通过后即可登录"}
+
+
+@app.get("/api/me", dependencies=[Depends(auth.require_auth)])
+def get_me(current: dict = Depends(auth.require_auth)):
+    """返回当前登录账号信息（供前端刷新角色身份）。"""
+    return {"id": current["id"], "username": current["username"], "role": current["role"]}
 
 
 # ---------- 归属校验辅助 ----------
@@ -520,12 +538,28 @@ def list_users(admin: dict = Depends(require_admin)):
     return auth.list_users()
 
 
+@app.get("/api/users/pending", dependencies=[Depends(require_admin)])
+def list_pending(admin: dict = Depends(require_admin)):
+    """列出待审核账号（管理员审批用）。"""
+    return auth.list_pending_users()
+
+
+@app.post("/api/users/{uid}/approve", dependencies=[Depends(require_admin)])
+def approve_user(uid: int, admin: dict = Depends(require_admin)):
+    """通过审核：账号状态置为 active，之后即可登录。"""
+    try:
+        auth.approve_user(uid)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    return {"ok": True}
+
+
 @app.post("/api/users", dependencies=[Depends(require_admin)])
 def add_user(body: UserBody, admin: dict = Depends(require_admin)):
-    """新增一个账号（普通用户或管理员）。"""
+    """新增一个账号（普通用户或管理员），管理员直接建号默认已通过审核。"""
     role = body.role if body.role in ("admin", "user") else "user"
     try:
-        uid = auth.create_user(body.username, body.password, role)
+        uid = auth.create_user(body.username, body.password, role, status="active")
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     return {"id": uid, "username": body.username, "role": role}
@@ -533,7 +567,7 @@ def add_user(body: UserBody, admin: dict = Depends(require_admin)):
 
 @app.delete("/api/users/{uid}", dependencies=[Depends(require_admin)])
 def remove_user(uid: int, admin: dict = Depends(require_admin)):
-    """删除账号；其下题库、题目、记录由外键级联清除。不能删除当前管理员。"""
+    """删除账号（拒绝注册申请等同删除记录）；其下题库、题目、记录由外键级联清除。不能删除当前管理员。"""
     if uid == admin["id"]:
         raise HTTPException(status_code=400, detail="不能删除当前登录的管理员账号")
     try:
