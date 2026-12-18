@@ -52,6 +52,7 @@ def init_db() -> None:
             name       TEXT NOT NULL,                 -- 题库名称
             source     TEXT,                        -- 来源文件名
             sort_order INTEGER DEFAULT 0,           -- 自定义排序序号，越小越靠前
+            is_public  INTEGER NOT NULL DEFAULT 0,  -- 是否对好友公开 0 私密 / 1 公开
             created_at TEXT DEFAULT (datetime('now','localtime')),
             updated_at TEXT DEFAULT (datetime('now','localtime'))
         )
@@ -121,6 +122,35 @@ def init_db() -> None:
     )
     cur.execute("CREATE INDEX IF NOT EXISTS idx_profile_req_user ON profile_requests(user_id, status)")
 
+    # 好友关系表：双向好友，约定 user_a < user_b，(user_a, user_b) 唯一
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS friendships (
+            id         INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_a     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            user_b     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            created_at TEXT DEFAULT (datetime('now','localtime')),
+            UNIQUE(user_a, user_b)
+        )
+        """
+    )
+
+    # 好友申请表：from_user 发给 to_user，同意后写入 friendships；拒绝后可重新申请
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS friend_requests (
+            id          INTEGER PRIMARY KEY AUTOINCREMENT,
+            from_user   INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            to_user     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            status      TEXT NOT NULL DEFAULT 'pending', -- pending 待处理 / approved 已同意 / rejected 已拒绝
+            reviewer_id INTEGER REFERENCES users(id),
+            created_at  TEXT DEFAULT (datetime('now','localtime')),
+            reviewed_at TEXT
+        )
+        """
+    )
+    cur.execute("CREATE INDEX IF NOT EXISTS idx_friend_req_to ON friend_requests(to_user, status)")
+
     # 设置表：按账号存放个人练习偏好（乱序、自动跳转、错题阈值等），(owner_id, key) 唯一
     cur.execute(
         """
@@ -153,6 +183,8 @@ def init_db() -> None:
         cur.execute("ALTER TABLE decks ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0")
     if "owner_id" not in deck_cols:
         cur.execute("ALTER TABLE decks ADD COLUMN owner_id INTEGER")
+    if "is_public" not in deck_cols:
+        cur.execute("ALTER TABLE decks ADD COLUMN is_public INTEGER NOT NULL DEFAULT 0")
 
     # ---- 旧库兼容迁移：老库 settings 表没有 owner_id 列时，重建为按账号结构并迁移旧值 ----
     setting_cols = {row["name"] for row in cur.execute("PRAGMA table_info(settings)").fetchall()}

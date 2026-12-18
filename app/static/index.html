@@ -232,6 +232,36 @@
   .entry-card .ec-t{font-size:15px;font-weight:600;}
   .entry-card .ec-s{font-size:12px;color:var(--sub);margin-top:2px;}
 
+  /* ===== 底部导航 ===== */
+  .bottom-nav{position:fixed;left:0;right:0;bottom:0;z-index:200;display:flex;align-items:center;background:var(--card);border-top:1px solid var(--line);padding:8px 4px calc(8px + env(safe-area-inset-bottom));max-width:640px;margin:0 auto;}
+  .bn-item{flex:1;display:flex;flex-direction:column;align-items:center;gap:2px;cursor:pointer;color:var(--sub);}
+  .bn-item .bn-ic{font-size:22px;line-height:1;}
+  .bn-item .bn-tx{font-size:11px;}
+  .bn-item.on{color:var(--primary);}
+  .bn-plus{flex:0.9;}
+  .bn-plus .bn-ic{width:46px;height:46px;border-radius:50%;background:var(--primary);color:#fff;display:flex;align-items:center;justify-content:center;font-size:26px;margin-top:-22px;box-shadow:0 4px 12px rgba(59,130,246,.35);}
+
+  /* ===== 好友 / 公开主页 ===== */
+  .friend-row{display:flex;align-items:center;gap:12px;padding:14px 16px;margin-bottom:10px;background:var(--card);border-radius:var(--radius);}
+  .friend-row .fr-main{flex:1;min-width:0;}
+  .friend-row .fr-name{font-size:15px;font-weight:600;}
+  .friend-row .fr-meta{font-size:12px;color:var(--sub);margin-top:3px;}
+  .friend-row .fr-actions{display:flex;gap:8px;flex-shrink:0;}
+  .friend-row .fr-actions button{height:38px;padding:0 14px;border-radius:10px;font-size:13px;font-weight:600;cursor:pointer;border:1px solid var(--line);background:var(--soft);color:var(--text);}
+  .friend-row .fr-actions .ok{background:var(--primary);color:#fff;border-color:var(--primary);}
+  .friend-row .fr-actions .del{color:var(--red);}
+  .search-box{display:flex;gap:10px;margin:16px;}
+  .search-box input{flex:1;height:44px;border:1.5px solid var(--line);border-radius:12px;padding:0 14px;font-size:15px;background:var(--card);color:var(--text);}
+  .search-box button{height:44px;padding:0 16px;border-radius:12px;background:var(--primary);color:#fff;border:none;font-size:15px;font-weight:600;cursor:pointer;}
+  .stat-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin:16px;}
+  .stat-grid .sg{background:var(--card);border-radius:12px;padding:14px;}
+  .stat-grid .sg .num{font-size:20px;font-weight:700;color:var(--primary);}
+  .stat-grid .sg .lab{font-size:12px;color:var(--sub);margin-top:3px;}
+  .pub-tag{display:inline-block;background:var(--green-soft);color:var(--green);font-size:11px;border-radius:6px;padding:1px 7px;margin-left:6px;}
+  .priv-tag{display:inline-block;background:var(--soft);color:var(--sub);font-size:11px;border-radius:6px;padding:1px 7px;margin-left:6px;}
+  .deck-pub-btn{border:1px solid var(--line);background:var(--soft);color:var(--sub);border-radius:8px;font-size:12px;padding:5px 10px;cursor:pointer;flex-shrink:0;}
+  .deck-pub-btn.on{background:var(--green-soft);color:var(--green);border-color:var(--green);}
+
   /* ===== 上传题库页 ===== */
   .type-grid{display:grid;grid-template-columns:repeat(5,1fr);gap:10px;padding:16px 0;}
   .type-chip{display:flex;flex-direction:column;align-items:center;gap:6px;font-size:12px;color:var(--sub);}
@@ -329,8 +359,6 @@
     <div class="topbar">
       <div class="row">
         <div class="search">🔍 搜索题库、题目</div>
-        <div class="back" onclick="goProfile()">👤</div>
-        <div class="back" onclick="goSettings()">⚙️</div>
       </div>
     </div>
     <div class="section">
@@ -343,13 +371,92 @@
           <div class="ec-icon">＋</div>
           <div><div class="ec-t">新建题库</div><div class="ec-s">空白题库手动录题</div></div>
         </div>
+        <div class="entry-card" onclick="goTab('view-decks')">
+          <div class="ec-icon">📚</div>
+          <div><div class="ec-t">我的题库</div><div class="ec-s">查看与管理全部题库</div></div>
+        </div>
+        <div class="entry-card" onclick="goTab('view-exams')">
+          <div class="ec-icon">✅</div>
+          <div><div class="ec-t">模拟考试</div><div class="ec-s">选题库组卷考试</div></div>
+        </div>
       </div>
+    </div>
+  </div>
+
+  <!-- ===== 题库管理列表（底部导航：题库） ===== -->
+  <div class="view" id="view-decks">
+    <div class="topbar" style="background:var(--card);color:var(--text);">
+      <div class="row">
+        <div style="font-size:17px;font-weight:600;">我的题库</div>
+      </div>
+    </div>
+    <div class="section">
       <h3 style="font-size:17px;margin-bottom:12px;">我的学习空间</h3>
       <div id="deck-list"></div>
     </div>
     <!-- 编辑态底部完成工具条：默认隐藏，长按进入编辑态后显示 -->
     <div id="deck-edit-bar" class="deck-edit-bar">
       <button id="deck-done-btn" class="done-btn" type="button">完成</button>
+    </div>
+  </div>
+
+  <!-- ===== 模拟考试选题库（底部导航：考试） ===== -->
+  <div class="view" id="view-exams">
+    <div class="topbar" style="background:var(--card);color:var(--text);">
+      <div class="row">
+        <div style="font-size:17px;font-weight:600;">模拟考试</div>
+      </div>
+    </div>
+    <div class="section">
+      <p style="font-size:13px;color:var(--sub);margin-bottom:12px;">选择题库后，即可按题型组卷、限时模拟考试。</p>
+      <div id="exam-deck-list"></div>
+    </div>
+  </div>
+
+  <!-- ===== 好友列表与申请（底部导航：我的 → 好友） ===== -->
+  <div class="view" id="view-friends">
+    <div class="topbar" style="background:var(--card);color:var(--text);">
+      <div class="row">
+        <div class="back" onclick="goProfile()">‹</div>
+        <div style="font-size:17px;font-weight:600;">我的好友</div>
+      </div>
+    </div>
+    <div class="search-box">
+      <input type="text" id="friend-search-input" placeholder="输入对方用户名添加好友" />
+      <button onclick="sendFriendRequest()">添加</button>
+    </div>
+    <div class="section" id="friend-request-box" style="display:none;">
+      <h3 style="font-size:15px;margin-bottom:10px;">待处理申请</h3>
+      <div id="friend-request-list"></div>
+    </div>
+    <div class="section">
+      <h3 style="font-size:15px;margin-bottom:10px;">好友列表</h3>
+      <div id="friend-list"></div>
+    </div>
+  </div>
+
+  <!-- ===== 他人公开主页 ===== -->
+  <div class="view" id="view-user-profile">
+    <div class="topbar" style="background:var(--card);color:var(--text);">
+      <div class="row">
+        <div class="back" onclick="goBackToFriends()">‹</div>
+        <div style="font-size:17px;font-weight:600;">用户主页</div>
+      </div>
+    </div>
+    <div class="section">
+      <div class="friend-row" style="padding:18px 16px;">
+        <div class="pic" id="up-avatar">👤</div>
+        <div class="fr-main">
+          <div class="fr-name" id="up-name">—</div>
+          <div class="fr-meta" id="up-sub">—</div>
+        </div>
+        <div class="fr-actions" id="up-friend-action"></div>
+      </div>
+    </div>
+    <div class="stat-grid" id="up-stats"></div>
+    <div class="section">
+      <h3 style="font-size:15px;margin-bottom:10px;">公开题库</h3>
+      <div id="up-decks"></div>
     </div>
   </div>
 
@@ -547,6 +654,18 @@
       <button class="btn outline" onclick="openNicknameDialog()">修改昵称</button>
     </div>
     <div class="section">
+      <div class="set-group">
+        <div class="set-row" onclick="goFriends()">
+          <div>👥 我的好友<div class="sub">添加好友、查看好友与公开主页</div></div>
+          <div class="back">›</div>
+        </div>
+        <div class="set-row" onclick="goSettings()">
+          <div>⚙️ 设置与隐私<div class="sub">行为偏好、主题字号与公开范围</div></div>
+          <div class="back">›</div>
+        </div>
+      </div>
+    </div>
+    <div class="section">
       <div class="card">
         <div style="font-weight:600;margin-bottom:4px;">修改登录密码</div>
         <div class="field"><label>旧密码</label><input type="password" id="pwd-old" placeholder="请输入当前密码"></div>
@@ -577,7 +696,7 @@
   <div class="view" id="view-settings">
     <div class="topbar" style="background:var(--card);color:var(--text);">
       <div class="row">
-        <div class="back" onclick="goHome()">‹</div>
+        <div class="back" onclick="goProfile()">‹</div>
         <div style="font-size:17px;font-weight:600;">设置</div>
       </div>
     </div>
@@ -599,6 +718,15 @@
         <div class="seg" id="seg-theme"><span data-theme="day">☀️ 日间</span><span data-theme="night" class="on">🌙 夜间</span><span data-theme="eyebrow">👁 护眼</span></div>
       </div>
       <div class="set-row">字体大小<div class="seg" id="seg-fs"><span data-fs="sm">小号</span><span data-fs="md" class="on">标准</span><span data-fs="lg">大号</span></div></div>
+    </div>
+    <div class="set-group">
+      <div class="set-row">
+        <div><div>公开范围（对好友展示）</div><div class="sub">关闭的项目不会出现在你的主页</div></div>
+      </div>
+      <div class="set-row">展示题库数量与题量<div class="switch" id="sw-priv-deck" onclick="togglePrivacy('show_deck_count')"></div></div>
+      <div class="set-row">展示已做题数与正确率<div class="switch" id="sw-priv-progress" onclick="togglePrivacy('show_progress')"></div></div>
+      <div class="set-row">展示最近学习时间<div class="switch" id="sw-priv-active" onclick="togglePrivacy('show_last_active')"></div></div>
+      <div class="set-row">展示错题 / 收藏数量<div class="switch" id="sw-priv-wf" onclick="togglePrivacy('show_wrong_fav')"></div></div>
     </div>
     <div class="set-group" id="admin-entry" style="display:none;">
       <div class="set-row">
@@ -851,6 +979,15 @@
 
 </div>
 
+<!-- ===== 底部主导航（仅主标签页显示） ===== -->
+<nav class="bottom-nav" id="bottom-nav">
+  <div class="bn-item" data-tab="view-home" onclick="goTab('view-home')"><div class="bn-ic">🏠</div><div class="bn-tx">首页</div></div>
+  <div class="bn-item" data-tab="view-decks" onclick="goTab('view-decks')"><div class="bn-ic">📚</div><div class="bn-tx">题库</div></div>
+  <div class="bn-item bn-plus" onclick="openAddMenu()"><div class="bn-ic">＋</div></div>
+  <div class="bn-item" data-tab="view-exams" onclick="goTab('view-exams')"><div class="bn-ic">✅</div><div class="bn-tx">考试</div></div>
+  <div class="bn-item" data-tab="view-profile" onclick="goTab('view-profile')"><div class="bn-ic">👤</div><div class="bn-tx">我的</div></div>
+</nav>
+
 <script>
 /* ================= 全局状态 ================= */
 const state = {
@@ -882,6 +1019,8 @@ const state = {
   guardArmed: false,    // 首页双击退出：是否处于“再按一次退出”的待确认状态
   guardTime: 0,         // 第一次返回的时间戳，用于 3 秒窗口判断超时复位
   guardToastTimer: null, // 提示浮层自动隐藏定时器
+  privacy: {},          // 隐私公开开关 {key: "1"/"0"}，缺省视为关闭
+  otherId: null,        // 当前正在查看的他人主页 id
 };
 
 const TYPE_LABEL = { single: "单选", multi: "多选", judge: "判断", blank: "填空", calc: "计算", essay: "问答" };
@@ -958,13 +1097,15 @@ async function api(path, options = {}) {
 /* ================= 逐级返回导航 ================= */
 /* 各视图的上一级视图：系统返回时逐级回退；未列出的视图不参与逐级导航 */
 const NAV_PARENT = {
-  "view-deck": "view-home",
+  "view-deck": "view-decks",
   "view-quiz": "view-deck",
   "view-sheet": "view-quiz",
   "view-edit": "view-quiz",
   "view-wrong": "view-deck",
   "view-profile": "view-home",
-  "view-settings": "view-home",
+  "view-settings": "view-profile",
+  "view-friends": "view-profile",
+  "view-user-profile": "view-friends",
   "view-admin": "view-settings",
   "view-import": "view-home",
   "view-new-deck": "view-home",
@@ -974,6 +1115,9 @@ const NAV_PARENT = {
   "view-exam-sheet": "view-exam-quiz",
   "view-exam-result": "view-exam-sheet"
 };
+
+/* 底部导航常驻的主标签页 */
+const MAIN_TABS = ["view-home", "view-decks", "view-exams", "view-profile"];
 
 /* 当前处于激活态的视图 id */
 function currentView() {
@@ -988,8 +1132,35 @@ function go(id) {
   window.scrollTo(0, 0);
   // 手动切换视图后复位“再按一次”待确认状态
   state.guardArmed = false;
+  syncBottomNav();
   // 从父级前进到子级时压一条历史，供系统返回逐级回退；同级/内部跳转不压栈
   if (NAV_PARENT[id] === was) history.pushState({ nav: id }, "");
+}
+
+/* 同步底部导航：主标签页显示并高亮，子页面隐藏 */
+function syncBottomNav() {
+  const nav = document.getElementById("bottom-nav");
+  const cur = currentView();
+  if (!nav) return;
+  nav.style.display = MAIN_TABS.includes(cur) ? "flex" : "none";
+  document.querySelectorAll(".bn-item[data-tab]").forEach(el => {
+    el.classList.toggle("on", el.dataset.tab === cur);
+  });
+}
+
+/* 底部导航标签切换 */
+function goTab(id) {
+  if (id === "view-decks") return goDecks();
+  if (id === "view-exams") return goExams();
+  if (id === "view-profile") return goProfile();
+  return goHome();
+}
+
+/* 中间「＋」：弹出上传 / 新建两个选项 */
+function openAddMenu() {
+  const choice = confirm("选择要创建的题库：\n\n确定 → 上传题库（Word / Excel）\n取消 → 新建空白题库");
+  if (choice) goImport();
+  else goNewDeck();
 }
 
 /* 弹出底部提示浮层，1.8 秒后自动隐藏 */
@@ -1118,9 +1289,23 @@ function renderDeckList(decks) {
         <div class="t">${escapeHtml(d.name)}</div>
         <div class="muted">${d.question_count} 题 · ${escapeHtml(d.source || "")}</div>
       </div>
+      <button class="deck-pub-btn ${d.is_public ? "on" : ""}" data-pub="${d.id}" data-pub-state="${d.is_public ? 1 : 0}" title="切换对好友的公开范围">${d.is_public ? "公开" : "私密"}</button>
       <button class="deck-rename" data-rename="${d.id}" title="重命名题库">✏️</button>
       <button class="deck-del" data-del="${d.id}" title="删除题库">✕</button>
     </div>`).join("");
+}
+
+// 切换题库对好友的公开 / 私密
+async function toggleDeckVisibility(deckId, nowPublic) {
+  try {
+    await api(`/api/decks/${deckId}/visibility`, {
+      method: "PUT", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ is_public: !nowPublic })
+    });
+    const decks = await api("/api/decks");
+    renderDeckList(decks);
+    bindDeckList();
+  } catch (e) { alert("切换公开范围失败：" + e.message); }
 }
 
 function showEditBar() {
@@ -1137,13 +1322,40 @@ async function goHome() {
   go("view-home");
   // 首页作为栈底补一条占位历史，保证第一次系统返回能被拦截停留，而不是直接离开站点
   if (history.length === 1) history.pushState({ nav: "view-home" }, "");
-  const decks = await api("/api/decks");
-  const box = document.getElementById("deck-list");
-  box.classList.remove("dragging", "edit-mode");
-  deckEditMode = false;
-  renderDeckList(decks);
-  hideEditBar();
-  bindDeckList();
+}
+
+// 进入「题库」标签页：拉取并渲染我的全部题库
+async function goDecks() {
+  go("view-decks");
+  exitEdit();
+  try {
+    const decks = await api("/api/decks");
+    renderDeckList(decks);
+    bindDeckList();
+  } catch (e) { /* 列表拉取失败时保持空态 */ }
+}
+
+// 进入「考试」标签页：选题库后进入模拟考试
+async function goExams() {
+  go("view-exams");
+  const box = document.getElementById("exam-deck-list");
+  try {
+    const decks = await api("/api/decks");
+    box.innerHTML = decks.map(d => `
+      <div class="qb-card" data-id="${d.id}" data-name="${escapeHtml(d.name)}">
+        <div class="pic">📘</div>
+        <div class="meta">
+          <div class="t">${escapeHtml(d.name)}</div>
+          <div class="muted">${d.question_count} 题 · ${escapeHtml(d.source || "")}</div>
+        </div>
+      </div>`).join("");
+    box.onclick = (e) => {
+      const card = e.target.closest(".qb-card");
+      if (!card) return;
+      openDeck(card.dataset.id, card.dataset.name);
+      openExamSetup();
+    };
+  } catch (e) { box.innerHTML = `<div class="muted">加载失败：${escapeHtml(e.message)}</div>`; }
 }
 
 // 删除后留在编辑态：重新拉取列表并恢复编辑样式，便于继续整理
@@ -1222,7 +1434,13 @@ function bindDeckList() {
   box.onclick = (e) => {
     const renameBtn = e.target.closest("[data-rename]");
     const delBtn = e.target.closest("[data-del]");
+    const pubBtn = e.target.closest("[data-pub]");
     const card = deckCardOf(e.target);
+    if (pubBtn) {
+      e.stopPropagation();
+      toggleDeckVisibility(parseInt(pubBtn.dataset.pub, 10), pubBtn.dataset.pubState === "1");
+      return;
+    }
     if (renameBtn) {
       e.stopPropagation();
       openRenameDialog(parseInt(renameBtn.dataset.rename, 10));
@@ -2102,6 +2320,31 @@ function syncSettingUI() {
     el.classList.toggle("on", el.dataset.theme === state.theme));
   document.querySelectorAll("#seg-fs span").forEach(el =>
     el.classList.toggle("on", el.dataset.fs === state.fontSize));
+  const privMap = {
+    show_deck_count: "sw-priv-deck",
+    show_progress: "sw-priv-progress",
+    show_last_active: "sw-priv-active",
+    show_wrong_fav: "sw-priv-wf",
+  };
+  Object.entries(privMap).forEach(([key, id]) => {
+    const el = document.getElementById(id);
+    if (el) el.classList.toggle("on", !!state.privacy[key]);
+  });
+}
+
+// 切换隐私公开开关并落库
+function togglePrivacy(key) {
+  const privMap = {
+    show_deck_count: "sw-priv-deck",
+    show_progress: "sw-priv-progress",
+    show_last_active: "sw-priv-active",
+    show_wrong_fav: "sw-priv-wf",
+  };
+  const el = document.getElementById(privMap[key]);
+  const next = !(el && el.classList.contains("on"));
+  state.privacy[key] = next;
+  saveSetting(key, next ? "1" : "0");
+  if (el) el.classList.toggle("on", next);
 }
 
 async function loadSettings() {
@@ -2120,6 +2363,13 @@ async function loadSettings() {
     // 主题与字号：非法值回退默认
     state.theme = ["day", "night", "eyebrow"].includes(s.theme) ? s.theme : "day";
     state.fontSize = ["sm", "md", "lg"].includes(s.font_size) ? s.font_size : "md";
+    // 隐私公开开关：缺省/非 "1" 视为关闭
+    state.privacy = {
+      show_deck_count: s.show_deck_count === "1",
+      show_progress: s.show_progress === "1",
+      show_last_active: s.show_last_active === "1",
+      show_wrong_fav: s.show_wrong_fav === "1",
+    };
     applyTheme();
     applyFontSize();
     syncSettingUI();
@@ -2207,6 +2457,184 @@ async function goProfile() {
   go("view-profile");
   await loadProfile();
 }
+
+/* ================= 好友 ================= */
+// 进入好友页：同时拉取好友列表与待处理申请
+async function goFriends() {
+  go("view-friends");
+  await Promise.all([loadFriends(), loadFriendRequests()]);
+}
+
+// 渲染统计摘要（None 表示对方关闭了该项，不展示）
+function statsSummary(stats) {
+  const parts = [];
+  if (stats.deck_count != null) parts.push(`题库 ${stats.deck_count}`);
+  if (stats.question_count != null) parts.push(`共 ${stats.question_count} 题`);
+  if (stats.answered != null) parts.push(`已做 ${stats.answered}`);
+  if (stats.correct_rate != null) parts.push(`正确率 ${stats.correct_rate}%`);
+  if (stats.last_active) parts.push(`最近 ${stats.last_active.slice(0, 16).replace("T", " ")}`);
+  if (stats.wrong_count != null) parts.push(`错题 ${stats.wrong_count}`);
+  if (stats.fav_count != null) parts.push(`收藏 ${stats.fav_count}`);
+  return parts.join(" · ") || "对方暂未公开学习信息";
+}
+
+// 拉取并渲染好友列表
+async function loadFriends() {
+  const box = document.getElementById("friend-list");
+  try {
+    const friends = await api("/api/friends");
+    if (!friends.length) {
+      box.innerHTML = `<div class="muted" style="padding:12px 0;">还没有好友，在上方输入用户名添加。</div>`;
+      return;
+    }
+    box.innerHTML = friends.map(f => `
+      <div class="friend-row">
+        <div class="pic" onclick="openUserProfile(${f.id})">${f.avatar ? `<img src="${avatarUrl(f.avatar)}" alt="头像">` : "👤"}</div>
+        <div class="fr-main" onclick="openUserProfile(${f.id})">
+          <div class="fr-name">${escapeHtml(f.nickname || f.username)}</div>
+          <div class="fr-meta">${escapeHtml(f.username)}</div>
+          <div class="fr-meta">${escapeHtml(statsSummary(f.stats))}</div>
+        </div>
+        <div class="fr-actions">
+          <button class="del" onclick="removeFriend(${f.id})">解除</button>
+        </div>
+      </div>`).join("");
+  } catch (e) {
+    box.innerHTML = `<div class="muted" style="padding:12px 0;">加载失败：${escapeHtml(e.message)}</div>`;
+  }
+}
+
+// 拉取并渲染待处理好友申请
+async function loadFriendRequests() {
+  const box = document.getElementById("friend-request-list");
+  const wrap = document.getElementById("friend-request-box");
+  try {
+    const reqs = await api("/api/friends/requests");
+    if (!reqs.length) { wrap.style.display = "none"; box.innerHTML = ""; return; }
+    wrap.style.display = "";
+    box.innerHTML = reqs.map(r => `
+      <div class="friend-row">
+        <div class="pic">${r.avatar ? `<img src="${avatarUrl(r.avatar)}" alt="头像">` : "👤"}</div>
+        <div class="fr-main">
+          <div class="fr-name">${escapeHtml(r.nickname || r.username)}</div>
+          <div class="fr-meta">${escapeHtml(r.username)}</div>
+        </div>
+        <div class="fr-actions">
+          <button class="ok" onclick="approveFriend(${r.id})">同意</button>
+          <button class="del" onclick="rejectFriend(${r.id})">拒绝</button>
+        </div>
+      </div>`).join("");
+  } catch (e) { wrap.style.display = "none"; }
+}
+
+// 按用户名精确搜索并发起好友申请
+async function sendFriendRequest() {
+  const input = document.getElementById("friend-search-input");
+  const username = input.value.trim();
+  if (!username) { alert("请输入对方用户名"); return; }
+  try {
+    await api("/api/friends/request", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username })
+    });
+    input.value = "";
+    alert("好友申请已发送，等待对方同意");
+    await loadFriendRequests();
+  } catch (e) { alert(e.message); }
+}
+
+async function approveFriend(reqId) {
+  try {
+    await api(`/api/friends/requests/${reqId}/approve`, { method: "POST" });
+    await Promise.all([loadFriends(), loadFriendRequests()]);
+  } catch (e) { alert(e.message); }
+}
+
+async function rejectFriend(reqId) {
+  try {
+    await api(`/api/friends/requests/${reqId}/reject`, { method: "POST" });
+    await loadFriendRequests();
+  } catch (e) { alert(e.message); }
+}
+
+async function removeFriend(uid) {
+  if (!confirm("确定解除与该用户的好友关系吗？")) return;
+  try {
+    await api(`/api/friends/${uid}`, { method: "DELETE" });
+    await loadFriends();
+  } catch (e) { alert(e.message); }
+}
+
+// 打开他人公开主页
+async function openUserProfile(uid) {
+  state.otherId = uid;
+  try {
+    const p = await api(`/api/users/${uid}/profile`);
+    document.getElementById("up-avatar").innerHTML = p.avatar
+      ? `<img src="${avatarUrl(p.avatar)}" alt="头像">` : "👤";
+    document.getElementById("up-name").textContent = p.nickname || p.username;
+    document.getElementById("up-sub").textContent = "登录名：" + p.username;
+    // 主页操作按钮：已是好友可解除，否则发起申请
+    const act = document.getElementById("up-friend-action");
+    act.innerHTML = p.is_friend
+      ? `<button class="del" onclick="removeFriend(${p.id})">解除好友</button>`
+      : `<button class="ok" onclick="requestFromProfile(${p.id}, '${escapeHtml(p.username)}')">加好友</button>`;
+    renderUpStats(p.stats);
+    renderUpDecks(p.decks);
+    go("view-user-profile");
+  } catch (e) { alert("打开主页失败：" + e.message); }
+}
+
+// 主页统计网格：关闭项不展示对应卡片
+function renderUpStats(stats) {
+  const grid = document.getElementById("up-stats");
+  const cards = [];
+  if (stats.deck_count != null || stats.question_count != null) {
+    cards.push(`<div class="sg"><div class="num">${stats.deck_count ?? "—"}</div><div class="lab">题库（共 ${stats.question_count ?? 0} 题）</div></div>`);
+  }
+  if (stats.answered != null || stats.correct_rate != null) {
+    cards.push(`<div class="sg"><div class="num">${stats.correct_rate ?? "—"}${stats.correct_rate != null ? "%" : ""}</div><div class="lab">正确率（已做 ${stats.answered ?? 0}）</div></div>`);
+  }
+  if (stats.last_active) {
+    cards.push(`<div class="sg"><div class="num" style="font-size:14px;">${stats.last_active.slice(0, 16).replace("T", " ")}</div><div class="lab">最近学习</div></div>`);
+  }
+  if (stats.wrong_count != null || stats.fav_count != null) {
+    cards.push(`<div class="sg"><div class="num">${stats.wrong_count ?? 0} / ${stats.fav_count ?? 0}</div><div class="lab">错题 / 收藏</div></div>`);
+  }
+  grid.innerHTML = cards.length ? cards.join("") : `<div class="muted" style="padding:0 16px;">对方暂未公开学习信息</div>`;
+}
+
+// 主页公开题库列表
+function renderUpDecks(decks) {
+  const box = document.getElementById("up-decks");
+  if (!decks || !decks.length) {
+    box.innerHTML = `<div class="muted" style="padding:12px 0;">对方暂未公开题库</div>`;
+    return;
+  }
+  box.innerHTML = decks.map(d => `
+    <div class="qb-card">
+      <div class="pic">📘</div>
+      <div class="meta">
+        <div class="t">${escapeHtml(d.name)}</div>
+        <div class="muted">${d.question_count} 题 · ${escapeHtml(d.source || "")}</div>
+      </div>
+    </div>`).join("");
+}
+
+// 主页上发起好友申请（后端按用户名搜索）
+async function requestFromProfile(uid, username) {
+  try {
+    await api("/api/friends/request", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username })
+    });
+    alert("好友申请已发送，等待对方同意");
+    openUserProfile(uid);
+  } catch (e) { alert(e.message); }
+}
+
+// 从他人主页返回好友列表
+function goBackToFriends() { go("view-friends"); }
 
 async function loadProfile() {
   try {

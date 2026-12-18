@@ -175,7 +175,7 @@ def list_decks(current: dict = Depends(auth.require_auth)):
     conn = database.get_conn()
     rows = conn.execute(
         """
-        SELECT d.id, d.name, d.source, d.sort_order, d.updated_at,
+        SELECT d.id, d.name, d.source, d.sort_order, d.is_public, d.updated_at,
                (SELECT COUNT(*) FROM questions q WHERE q.deck_id = d.id) AS question_count
         FROM decks d WHERE d.owner_id=?
         ORDER BY d.sort_order ASC, d.updated_at DESC
@@ -750,6 +750,272 @@ def reject_profile_request(req_id: int, admin: dict = Depends(require_admin)):
     conn.commit()
     conn.close()
     return {"ok": True}
+
+
+# ---------- 好友关系与公开主页 ----------
+PRIVACY_KEYS = ("show_deck_count", "show_progress", "show_last_active", "show_wrong_fav")
+
+
+def _friend_id(conn, me: int, other: int):
+    """判断 me 与 other 是否为好友，是则返回友谊行，否则 None。"""
+    return conn.execute(
+        "SELECT * FROM friendships WHERE (user_a=? AND user_b=?) OR (user_a=? AND user_b=?)",
+        (me, other, other, me),
+    ).fetchone()
+
+
+def _privacy(conn, uid: int) -> dict:
+    """读取用户分项隐私开关；未设置视为不对外展示。"""
+    placeholders = ",".join("?" for _ in PRIVACY_KEYS)
+    rows = conn.execute(
+        f"SELECT key, value FROM settings WHERE owner_id=? AND key IN ({placeholders})",
+        (uid, *PRIVACY_KEYS),
+    ).fetchall()
+    flags = {r["key"]: r["value"] == "1" for r in rows}
+    return {k: flags.get(k, False) for k in PRIVACY_KEYS}
+
+
+def _user_stats(conn, uid: int) -> dict:
+    """汇总某用户题库数、题量、做题量、正确率、最近活跃、错题与收藏数。"""
+    row = conn.execute(
+        """
+        SELECT
+          (SELECT COUNT(*) FROM decks WHERE owner_id=?) AS deck_count,
+          (SELECT COUNT(*) FROM questions q JOIN decks d ON q.deck_id=d.id WHERE d.owner_id=?) AS question_count,
+          COALESCE(SUM(r.times),0) AS answered,
+          ROUND(100.0*COALESCE(SUM(r.correct_times),0)/NULLIF(SUM(r.times),0),1) AS correct_rate,
+          MAX(r.updated_at) AS last_active,
+          SUM(CASE WHEN r.is_wrong=1 THEN 1 ELSE 0 END) AS wrong_count,
+          SUM(CASE WHEN r.is_favorite=1 THEN 1 ELSE 0 END) AS fav_count
+        FROM questions q JOIN decks d ON q.deck_id=d.id
+        LEFT JOIN records r ON r.question_id=q.id
+        WHERE d.owner_id=?
+        """,
+        (uid, uid, uid),
+    ).fetchone()
+    return {
+        "deck_count": row["deck_count"] or 0,
+        "question_count": row["question_count"] or 0,
+        "answered": row["answered"] or 0,
+        "correct_rate": row["correct_rate"],
+        "last_active": row["last_active"],
+        "wrong_count": row["wrong_count"] or 0,
+        "fav_count": row["fav_count"] or 0,
+    }
+
+
+def _stats_view(conn, uid: int, privacy: dict) -> dict:
+    """按隐私开关组装对外可见的统计；关闭的项返回 None。"""
+    s = _user_stats(conn, uid)
+    return {
+        "deck_count": s["deck_count"] if privacy["show_deck_count"] else None,
+        "question_count": s["question_count"] if privacy["show_deck_count"] else None,
+        "answered": s["answered"] if privacy["show_progress"] else None,
+        "correct_rate": s["correct_rate"] if privacy["show_progress"] else None,
+        "last_active": s["last_active"] if privacy["show_last_active"] else None,
+        "wrong_count": s["wrong_count"] if privacy["show_wrong_fav"] else None,
+        "fav_count": s["fav_count"] if privacy["show_wrong_fav"] else None,
+    }
+
+
+def _public_decks(conn, uid: int) -> list:
+    """该用户设为公开的题库（带题量）。"""
+    rows = conn.execute(
+        """
+        SELECT d.id, d.name, d.source, d.updated_at,
+               (SELECT COUNT(*) FROM questions q WHERE q.deck_id=d.id) AS question_count
+        FROM decks d WHERE d.owner_id=? AND d.is_public=1
+        ORDER BY d.sort_order ASC, d.updated_at DESC
+        """,
+        (uid,),
+    ).fetchall()
+    return [dict(r) for r in rows]
+
+
+@app.get("/api/friends", dependencies=[Depends(auth.require_auth)])
+def list_friends(current: dict = Depends(auth.require_auth)):
+    """我的好友列表：资料 + 按对方隐私开关可见的统计。"""
+    conn = database.get_conn()
+    rows = conn.execute(
+        "SELECT * FROM friendships WHERE user_a=? OR user_b=? ORDER BY created_at",
+        (current["id"], current["id"]),
+    ).fetchall()
+    result = []
+    for r in rows:
+        other_id = r["user_b"] if r["user_a"] == current["id"] else r["user_a"]
+        u = auth.get_user(other_id)
+        if not u:
+            continue
+        privacy = _privacy(conn, other_id)
+        result.append({
+            "id": u["id"], "username": u["username"],
+            "nickname": u["nickname"], "avatar": u["avatar"],
+            "stats": _stats_view(conn, other_id, privacy),
+        })
+    conn.close()
+    return result
+
+
+@app.get("/api/friends/requests", dependencies=[Depends(auth.require_auth)])
+def list_friend_requests(current: dict = Depends(auth.require_auth)):
+    """发给我的待处理好友申请。"""
+    conn = database.get_conn()
+    rows = conn.execute(
+        """
+        SELECT r.id, r.from_user, r.created_at,
+               u.username, u.nickname, u.avatar
+        FROM friend_requests r JOIN users u ON u.id=r.from_user
+        WHERE r.to_user=? AND r.status='pending'
+        ORDER BY r.id
+        """,
+        (current["id"],),
+    ).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+
+class FriendRequestBody(BaseModel):
+    username: str
+
+
+@app.post("/api/friends/request", dependencies=[Depends(auth.require_auth)])
+def send_friend_request(body: FriendRequestBody, current: dict = Depends(auth.require_auth)):
+    """按登录用户名精确搜索并发起好友申请。"""
+    username = body.username.strip()
+    if not username:
+        raise HTTPException(status_code=400, detail="请输入对方用户名")
+    conn = database.get_conn()
+    u = conn.execute("SELECT * FROM users WHERE username=? AND status='active'", (username,)).fetchone()
+    if not u:
+        conn.close()
+        raise HTTPException(status_code=404, detail="未找到该用户")
+    other_id = u["id"]
+    if other_id == current["id"]:
+        conn.close()
+        raise HTTPException(status_code=400, detail="不能添加自己为好友")
+    if _friend_id(conn, current["id"], other_id):
+        conn.close()
+        raise HTTPException(status_code=400, detail="你们已是好友")
+    pending = conn.execute(
+        "SELECT id FROM friend_requests WHERE status='pending' AND ((from_user=? AND to_user=?) OR (from_user=? AND to_user=?))",
+        (current["id"], other_id, other_id, current["id"]),
+    ).fetchone()
+    if pending:
+        conn.close()
+        raise HTTPException(status_code=400, detail="已有待处理的好友申请")
+    conn.execute(
+        "INSERT INTO friend_requests(from_user, to_user, status) VALUES(?, ?, 'pending')",
+        (current["id"], other_id),
+    )
+    conn.commit()
+    conn.close()
+    return {"ok": True, "message": "好友申请已发送"}
+
+
+def _get_pending_friend_request(conn, req_id: int, me: int):
+    """取待处理申请且必须是发给我的。"""
+    return conn.execute(
+        "SELECT * FROM friend_requests WHERE id=? AND status='pending' AND to_user=?",
+        (req_id, me),
+    ).fetchone()
+
+
+@app.post("/api/friends/requests/{req_id}/approve", dependencies=[Depends(auth.require_auth)])
+def approve_friend_request(req_id: int, current: dict = Depends(auth.require_auth)):
+    """同意好友申请：写入双向友谊；反向待处理申请一并置为已同意。"""
+    conn = database.get_conn()
+    req = _get_pending_friend_request(conn, req_id, current["id"])
+    if not req:
+        conn.close()
+        raise HTTPException(status_code=404, detail="申请不存在或已处理")
+    a, b = sorted((req["from_user"], req["to_user"]))
+    conn.execute("INSERT OR IGNORE INTO friendships(user_a, user_b) VALUES(?, ?)", (a, b))
+    conn.execute(
+        "UPDATE friend_requests SET status='approved', reviewer_id=?, reviewed_at=datetime('now','localtime') WHERE id=?",
+        (current["id"], req_id),
+    )
+    conn.execute(
+        "UPDATE friend_requests SET status='approved', reviewer_id=?, reviewed_at=datetime('now','localtime') WHERE status='pending' AND from_user=? AND to_user=?",
+        (current["id"], current["id"], req["from_user"]),
+    )
+    conn.commit()
+    conn.close()
+    return {"ok": True}
+
+
+@app.post("/api/friends/requests/{req_id}/reject", dependencies=[Depends(auth.require_auth)])
+def reject_friend_request(req_id: int, current: dict = Depends(auth.require_auth)):
+    """拒绝好友申请；对方可重新发起。"""
+    conn = database.get_conn()
+    req = _get_pending_friend_request(conn, req_id, current["id"])
+    if not req:
+        conn.close()
+        raise HTTPException(status_code=404, detail="申请不存在或已处理")
+    conn.execute(
+        "UPDATE friend_requests SET status='rejected', reviewer_id=?, reviewed_at=datetime('now','localtime') WHERE id=?",
+        (current["id"], req_id),
+    )
+    conn.commit()
+    conn.close()
+    return {"ok": True}
+
+
+@app.delete("/api/friends/{uid}", dependencies=[Depends(auth.require_auth)])
+def remove_friend(uid: int, current: dict = Depends(auth.require_auth)):
+    """解除与某用户的好友关系。"""
+    conn = database.get_conn()
+    if not _friend_id(conn, current["id"], uid):
+        conn.close()
+        raise HTTPException(status_code=404, detail="你们不是好友")
+    conn.execute(
+        "DELETE FROM friendships WHERE (user_a=? AND user_b=?) OR (user_a=? AND user_b=?)",
+        (current["id"], uid, uid, current["id"]),
+    )
+    conn.commit()
+    conn.close()
+    return {"ok": True}
+
+
+@app.get("/api/users/{uid}/profile", dependencies=[Depends(auth.require_auth)])
+def user_profile(uid: int, current: dict = Depends(auth.require_auth)):
+    """对方公开主页：公开题库 + 按其隐私开关可见的统计。"""
+    conn = database.get_conn()
+    u = conn.execute("SELECT * FROM users WHERE id=? AND status='active'", (uid,)).fetchone()
+    if not u:
+        conn.close()
+        raise HTTPException(status_code=404, detail="用户不存在")
+    is_friend = _friend_id(conn, current["id"], uid) is not None
+    privacy = _privacy(conn, uid)
+    data = {
+        "id": u["id"],
+        "username": u["username"],
+        "nickname": u["nickname"],
+        "avatar": u["avatar"],
+        "is_friend": is_friend,
+        "decks": _public_decks(conn, uid),
+        "stats": _stats_view(conn, uid, privacy),
+        "privacy": privacy,
+    }
+    conn.close()
+    return data
+
+
+class DeckVisibilityBody(BaseModel):
+    is_public: bool
+
+
+@app.put("/api/decks/{deck_id}/visibility", dependencies=[Depends(auth.require_auth)])
+def set_deck_visibility(deck_id: int, body: DeckVisibilityBody, current: dict = Depends(auth.require_auth)):
+    """切换题库对好友公开 / 私密，仅 owner 可改。"""
+    conn = database.get_conn()
+    deck = _owned_deck(conn, deck_id, current["id"])
+    if not deck:
+        conn.close()
+        raise HTTPException(status_code=404, detail="题库不存在")
+    conn.execute("UPDATE decks SET is_public=? WHERE id=?", (1 if body.is_public else 0, deck_id))
+    conn.commit()
+    conn.close()
+    return {"ok": True, "is_public": bool(body.is_public)}
 
 
 # ---------- 账号管理（仅管理员） ----------
