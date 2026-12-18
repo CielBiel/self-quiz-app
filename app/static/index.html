@@ -660,14 +660,7 @@
       <input type="file" id="avatar-file" accept="image/jpeg,image/png" style="display:none" onchange="onAvatarPick()">
       <button class="btn outline" onclick="document.getElementById('avatar-file').click()">更换头像</button>
       <button class="btn outline" onclick="openNicknameDialog()">修改昵称</button>
-    </div>
-    <div class="section">
-      <div class="set-group">
-        <div class="set-row" onclick="goSettings()">
-          <div>⚙️ 设置与隐私<div class="sub">行为偏好、主题字号与公开范围</div></div>
-          <div class="back">›</div>
-        </div>
-      </div>
+      <button class="btn outline" onclick="goSettings()">⚙️ 设置与隐私</button>
     </div>
     <div class="section">
       <button class="btn outline" style="color:var(--red);" onclick="logout()">退出登录</button>
