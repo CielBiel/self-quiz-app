@@ -706,7 +706,7 @@ const state = {
   stats: null,     // 错题/收藏数量统计
   sessionResults: {},  // 本轮作答覆盖层：{题目id: 'correct'|'wrong'}，仅用于答题卡本轮上色，不写后端
   answers: {},         // 本轮每题作答记录：{题目id: {answer, correct, times, accuracy, streak, is_wrong}}，用于切题回来恢复结果并锁定
-  guardArmed: false,   // 返回拦截：是否已处于“再按一次退出”的待确认状态
+  guardArmed: false,   // 首页双击退出：是否已处于“再按一次退出”的待确认状态
   guardTime: 0,        // 第一次按返回的时间戳，用于二次确认超时复位
   guardToastTimer: null, // 提示浮层自动隐藏定时器
 };
@@ -780,24 +780,39 @@ async function api(path, options = {}) {
 
 /* ================= 视图切换 ================= */
 /* 当前是否处于需要拦截系统返回的页面：练习答题页 / 考试答题页 */
-function isGuardView() {
-  return document.getElementById("view-quiz").classList.contains("active") ||
-         document.getElementById("view-exam-quiz").classList.contains("active");
+/* ================= 逐级返回导航 ================= */
+/* 各视图的上一级视图：系统返回时逐级回退；未列出的视图不参与逐级导航 */
+const NAV_PARENT = {
+  "view-deck": "view-home",
+  "view-quiz": "view-deck",
+  "view-sheet": "view-quiz",
+  "view-edit": "view-quiz",
+  "view-wrong": "view-deck",
+  "view-settings": "view-home",
+  "view-import": "view-home",
+  "view-new-deck": "view-home",
+  "view-add-question": "view-deck",
+  "view-exam-setup": "view-deck",
+  "view-exam-quiz": "view-exam-setup",
+  "view-exam-sheet": "view-exam-quiz",
+  "view-exam-result": "view-exam-sheet"
+};
+
+/* 当前处于激活态的视图 id */
+function currentView() {
+  const el = document.querySelector(".view.active");
+  return el ? el.id : "";
 }
 
 function go(id) {
-  const wasGuard = isGuardView();
+  const was = currentView();
   document.querySelectorAll(".view").forEach(v => v.classList.remove("active"));
   document.getElementById(id).classList.add("active");
   window.scrollTo(0, 0);
-  const nowGuard = isGuardView();
-  // 从其他页面进入答题/考试页时压一条占位历史，供返回拦截；答题页内切题不重复压栈
-  if (nowGuard && !wasGuard) history.pushState({ quizGuard: true }, "");
-  // 离开答题页即解除“再按一次退出”的待确认状态
-  if (!nowGuard) state.guardArmed = false;
+  // 从父级前进到子级时压一条历史，供系统返回逐级回退；同级/内部跳转不压栈
+  if (NAV_PARENT[id] === was) history.pushState({ nav: id }, "");
 }
 
-/* ================= 返回键二次确认拦截 ================= */
 /* 弹出底部提示浮层，1.8 秒后自动隐藏 */
 function showGuardToast(msg) {
   const t = document.getElementById("guard-toast");
@@ -807,33 +822,43 @@ function showGuardToast(msg) {
   state.guardToastTimer = setTimeout(() => t.classList.remove("show"), 1800);
 }
 
-/* 退出答题/考试回到题库宫格；考试页先清理计时器 */
-function leaveQuizToDeck() {
-  if (document.getElementById("view-exam-quiz").classList.contains("active") && exam.timerId) {
+/* 逐级返回：回上一级视图；退出考试答题页时清理计时器 */
+function goParent() {
+  const cur = currentView();
+  if (cur === "view-exam-quiz" && exam.timerId) {
     clearInterval(exam.timerId);
     exam.timerId = null;
   }
-  goDeck();
+  const parent = NAV_PARENT[cur];
+  if (parent) go(parent);
 }
 
-/* 监听系统/浏览器返回：仅在答题/考试页拦截；第一次提示，第二次退回题库宫格 */
-function onGuardPopState() {
-  if (!isGuardView()) return;  // 非拦截页放行，不干预历史
+/* 监听系统/浏览器返回：中间层级逐级回退，最外层首页双击退出 */
+function onNavPopState() {
+  const cur = currentView();
+  // 登录页等未纳入层级的视图：不干预历史
+  if (cur !== "view-home" && !NAV_PARENT[cur]) return;
+
   const now = Date.now();
-  // 首次按返回，或距上次已超过 3 秒（视为重新进入首次提示）
-  if (!state.guardArmed || now - state.guardTime > 3000) {
-    // 第一次：拦截并补回占位历史，提示再按一次
-    state.guardArmed = true;
-    state.guardTime = now;
-    history.pushState({ quizGuard: true }, "");
-    showGuardToast("再按一次返回退出练习");
-  } else {
-    // 第二次：确认退出，回到题库宫格
-    state.guardArmed = false;
-    leaveQuizToDeck();
+  if (cur === "view-home") {
+    // 最外层：第一次提示并补位，第二次才放行离开站点
+    if (!state.guardArmed || now - state.guardTime > 3000) {
+      state.guardArmed = true;
+      state.guardTime = now;
+      history.pushState({ nav: "view-home" }, "");
+      showGuardToast("再按一次退出");
+    } else {
+      state.guardArmed = false;
+      // 不补位，交给浏览器后退离开站点
+    }
+    return;
   }
+
+  // 中间层级：回上一级，并补位一条当前层级历史，保证再次返回仍能逐级
+  goParent();
+  history.pushState({ nav: NAV_PARENT[cur] }, "");
 }
-window.addEventListener("popstate", onGuardPopState);
+window.addEventListener("popstate", onNavPopState);
 
 /* ================= 登录 ================= */
 async function doLogin() {
@@ -2280,12 +2305,11 @@ function reviewItem(r, i) {
   </div>`;
 }
 
-/* 退出考试（不保存本次作答） */
+/* 退出考试（不保存本次作答），逐级返回考试设置页 */
 function examExit() {
-  if (confirm("确定退出本次考试？本次作答不会保存到练习记录。")) {
-    if (exam.timerId) clearInterval(exam.timerId);
-    goDeck();
-  }
+  if (exam.timerId) clearInterval(exam.timerId);
+  exam.timerId = null;
+  goParent();
 }
 
 /* 数字格式化：去掉多余的 .0 */
