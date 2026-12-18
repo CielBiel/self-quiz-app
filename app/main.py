@@ -5,6 +5,7 @@
     cd quiz-app
     python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
 """
+import os
 import socket
 import tempfile
 from pathlib import Path
@@ -20,6 +21,12 @@ app = FastAPI(title="自用刷题工具", version="0.1.0")
 
 # 工程根目录，用于定位静态文件，避免依赖启动时的工作目录
 BASE_DIR = Path(__file__).resolve().parent.parent
+# 头像等上传文件存放目录，通过 /uploads 静态挂载对外访问
+UPLOAD_DIR = BASE_DIR / "uploads"
+UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+# 头像图片大小上限（2MB）与允许的 MIME 类型
+AVATAR_MAX_BYTES = 2 * 1024 * 1024
+AVATAR_MIME = {"image/jpeg": "jpg", "image/png": "png"}
 
 
 # 启动时初始化数据库与默认密码
@@ -60,6 +67,7 @@ def _print_access_urls(port: int = 8000):
 def on_startup():
     database.init_db()
     auth.init_default_admin()
+    UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     _print_access_urls()
 
 
@@ -562,6 +570,188 @@ def change_password(body: ChangePwdBody, current: dict = Depends(auth.require_au
     return {"ok": True}
 
 
+# ---------- 个人资料（昵称 / 头像，普通用户需审批） ----------
+class NicknameBody(BaseModel):
+    nickname: str
+
+
+def _pending_request(conn, uid: int):
+    """返回该用户最新一条待审批申请（头像/昵称），无则 None。"""
+    return conn.execute(
+        "SELECT * FROM profile_requests WHERE user_id=? AND status='pending' ORDER BY id DESC LIMIT 1",
+        (uid,),
+    ).fetchone()
+
+
+def _clean_avatar_file(filename: str):
+    """删除服务器上的旧头像文件（忽略默认空值与不存在文件）。"""
+    if not filename:
+        return
+    path = UPLOAD_DIR / filename
+    try:
+        if path.exists():
+            path.unlink()
+    except OSError:
+        pass
+
+
+@app.get("/api/profile", dependencies=[Depends(auth.require_auth)])
+def get_profile(current: dict = Depends(auth.require_auth)):
+    """当前用户资料：已生效昵称/头像 + 最新一条待审批申请。"""
+    conn = database.get_conn()
+    req = _pending_request(conn, current["id"])
+    pending = None
+    if req:
+        pending = {
+            "id": req["id"], "type": req["type"],
+            "payload": req["payload"], "created_at": req["created_at"],
+        }
+    conn.close()
+    return {
+        "id": current["id"],
+        "username": current["username"],
+        "nickname": current["nickname"],
+        "avatar": current["avatar"],
+        "role": current["role"],
+        "pending": pending,
+    }
+
+
+@app.post("/api/profile/avatar", dependencies=[Depends(auth.require_auth)])
+async def upload_avatar(file: UploadFile = File(...), current: dict = Depends(auth.require_auth)):
+    """上传头像：管理员直接生效；普通用户进入待审批，通过后才替换。"""
+    ext = AVATAR_MIME.get(file.content_type or "")
+    if not ext:
+        raise HTTPException(status_code=400, detail="仅支持 JPG / PNG 图片")
+    data = await file.read()
+    if len(data) > AVATAR_MAX_BYTES:
+        raise HTTPException(status_code=400, detail="头像图片不能超过 2MB")
+
+    UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    filename = f"avatar_{current['id']}_{os.urandom(4).hex()}.{ext}"
+    (UPLOAD_DIR / filename).write_bytes(data)
+
+    conn = database.get_conn()
+    if current["role"] == "admin":
+        old = current["avatar"]
+        conn.execute("UPDATE users SET avatar=? WHERE id=?", (filename, current["id"]))
+        conn.commit()
+        conn.close()
+        _clean_avatar_file(old)
+        return {"ok": True, "avatar": filename, "pending": None}
+
+    # 普通用户：同类型旧待审批申请覆盖，避免堆积
+    conn.execute(
+        "DELETE FROM profile_requests WHERE user_id=? AND type='avatar' AND status='pending'",
+        (current["id"],),
+    )
+    conn.execute(
+        "INSERT INTO profile_requests(user_id, type, payload, status) VALUES(?, 'avatar', ?, 'pending')",
+        (current["id"], filename),
+    )
+    conn.commit()
+    conn.close()
+    return {"ok": True, "avatar": current["avatar"],
+            "pending": {"type": "avatar", "payload": filename}}
+
+
+@app.post("/api/profile/nickname", dependencies=[Depends(auth.require_auth)])
+def apply_nickname(body: NicknameBody, current: dict = Depends(auth.require_auth)):
+    """提交昵称修改：管理员直接生效；普通用户进入待审批。"""
+    nickname = body.nickname.strip()
+    if not nickname:
+        raise HTTPException(status_code=400, detail="昵称不能为空")
+    if len(nickname) > 20:
+        raise HTTPException(status_code=400, detail="昵称不能超过 20 个字")
+
+    conn = database.get_conn()
+    if current["role"] == "admin":
+        conn.execute("UPDATE users SET nickname=? WHERE id=?", (nickname, current["id"]))
+        conn.commit()
+        conn.close()
+        return {"ok": True, "nickname": nickname, "pending": None}
+
+    conn.execute(
+        "DELETE FROM profile_requests WHERE user_id=? AND type='nickname' AND status='pending'",
+        (current["id"],),
+    )
+    conn.execute(
+        "INSERT INTO profile_requests(user_id, type, payload, status) VALUES(?, 'nickname', ?, 'pending')",
+        (current["id"], nickname),
+    )
+    conn.commit()
+    conn.close()
+    return {"ok": True, "nickname": current["nickname"],
+            "pending": {"type": "nickname", "payload": nickname}}
+
+
+@app.get("/api/profile/requests", dependencies=[Depends(require_admin)])
+def list_profile_requests(admin: dict = Depends(require_admin)):
+    """列出全部待审批的头像/昵称申请（管理员）。"""
+    conn = database.get_conn()
+    rows = conn.execute(
+        """
+        SELECT r.id, r.user_id, r.type, r.payload, r.created_at,
+               u.username, u.nickname, u.avatar
+        FROM profile_requests r JOIN users u ON u.id=r.user_id
+        WHERE r.status='pending'
+        ORDER BY r.id
+        """
+    ).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+
+def _get_pending_request(conn, req_id: int):
+    return conn.execute(
+        "SELECT * FROM profile_requests WHERE id=? AND status='pending'", (req_id,)
+    ).fetchone()
+
+
+@app.post("/api/profile/requests/{req_id}/approve", dependencies=[Depends(require_admin)])
+def approve_profile_request(req_id: int, admin: dict = Depends(require_admin)):
+    """通过资料申请：把申请内容写入对应账号；头像生效时清理旧头像文件。"""
+    conn = database.get_conn()
+    req = _get_pending_request(conn, req_id)
+    if not req:
+        conn.close()
+        raise HTTPException(status_code=404, detail="申请不存在或已处理")
+    user = conn.execute("SELECT * FROM users WHERE id=?", (req["user_id"],)).fetchone()
+    if req["type"] == "avatar":
+        old = user["avatar"]
+        conn.execute("UPDATE users SET avatar=? WHERE id=?", (req["payload"], req["user_id"]))
+    else:
+        conn.execute("UPDATE users SET nickname=? WHERE id=?", (req["payload"], req["user_id"]))
+    conn.execute(
+        "UPDATE profile_requests SET status='approved', reviewer_id=?, reviewed_at=datetime('now','localtime') WHERE id=?",
+        (admin["id"], req_id),
+    )
+    conn.commit()
+    conn.close()
+    if req["type"] == "avatar":
+        _clean_avatar_file(old)
+    return {"ok": True}
+
+
+@app.post("/api/profile/requests/{req_id}/reject", dependencies=[Depends(require_admin)])
+def reject_profile_request(req_id: int, admin: dict = Depends(require_admin)):
+    """拒绝资料申请；被拒绝后用户可重新提交。拒绝的头像文件一并清理。"""
+    conn = database.get_conn()
+    req = _get_pending_request(conn, req_id)
+    if not req:
+        conn.close()
+        raise HTTPException(status_code=404, detail="申请不存在或已处理")
+    if req["type"] == "avatar":
+        _clean_avatar_file(req["payload"])
+    conn.execute(
+        "UPDATE profile_requests SET status='rejected', reviewer_id=?, reviewed_at=datetime('now','localtime') WHERE id=?",
+        (admin["id"], req_id),
+    )
+    conn.commit()
+    conn.close()
+    return {"ok": True}
+
+
 # ---------- 账号管理（仅管理员） ----------
 class UserBody(BaseModel):
     username: str
@@ -651,6 +841,7 @@ def download_import_template():
 
 
 # ---------- 前端页面 ----------
+app.mount("/uploads", StaticFiles(directory=str(UPLOAD_DIR)), name="uploads")
 app.mount("/static", StaticFiles(directory=str(BASE_DIR / "app" / "static")), name="static")
 
 

@@ -100,6 +100,24 @@
   .rename-actions .ok{background:var(--primary);color:#fff;}
   .tag{display:inline-block;background:#fef3c7;color:#b45309;font-size:11px;border-radius:6px;padding:1px 6px;margin-right:6px;}
 
+  /* ===== 我的 / 个人资料 ===== */
+  .profile-hero{display:flex;align-items:center;gap:16px;margin:16px;padding:18px;background:var(--card);border-radius:var(--radius);}
+  .avatar-circle{width:72px;height:72px;border-radius:50%;overflow:hidden;background:var(--primary-soft);display:flex;align-items:center;justify-content:center;font-size:34px;flex-shrink:0;border:1.5px solid var(--line);}
+  .avatar-circle img{width:100%;height:100%;object-fit:cover;}
+  .avatar-circle.sm{width:40px;height:40px;font-size:19px;}
+  .avatar-circle.sm img{width:100%;height:100%;object-fit:cover;}
+  .profile-hero .ph-main{flex:1;min-width:0;}
+  .profile-hero .ph-name{font-size:19px;font-weight:700;display:flex;align-items:center;gap:8px;flex-wrap:wrap;}
+  .profile-hero .ph-sub{font-size:13px;color:var(--sub);margin-top:4px;}
+  .pending-tip{margin:0 16px;padding:12px 14px;border-radius:12px;background:#fef3c7;color:#92400e;font-size:13px;line-height:1.6;}
+  .pending-tip.admin{background:var(--primary-soft);color:var(--primary);}
+  .profile-actions{display:flex;flex-direction:column;gap:10px;margin:16px;}
+  .req-card{display:flex;align-items:center;gap:12px;padding:14px 16px;margin-bottom:10px;background:var(--card);border-radius:var(--radius);}
+  .req-card .req-main{flex:1;min-width:0;}
+  .req-card .req-title{font-size:15px;font-weight:600;}
+  .req-card .req-meta{font-size:12px;color:var(--sub);margin-top:4px;}
+  .req-card .req-actions{display:flex;gap:8px;flex-shrink:0;}
+
   /* ===== 题库详情宫格 ===== */
   .feat{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;}
   .feat .f{background:var(--card);border-radius:14px;padding:18px 8px;text-align:center;cursor:pointer;position:relative;}
@@ -311,6 +329,7 @@
     <div class="topbar">
       <div class="row">
         <div class="search">🔍 搜索题库、题目</div>
+        <div class="back" onclick="goProfile()">👤</div>
         <div class="back" onclick="goSettings()">⚙️</div>
       </div>
     </div>
@@ -506,6 +525,55 @@
   </div>
 
   <!-- ===== 设置 ===== -->
+  <!-- ===== 我的：头像 / 昵称 / 密码 ===== -->
+  <div class="view" id="view-profile">
+    <div class="topbar" style="background:var(--card);color:var(--text);">
+      <div class="row">
+        <div class="back" onclick="goHome()">‹</div>
+        <div style="font-size:17px;font-weight:600;">我的</div>
+      </div>
+    </div>
+    <div class="profile-hero">
+      <div class="avatar-circle" id="profile-avatar">👤</div>
+      <div class="ph-main">
+        <div class="ph-name"><span id="profile-name">-</span><span id="profile-role-tag"></span></div>
+        <div class="ph-sub" id="profile-sub">登录名：-</div>
+      </div>
+    </div>
+    <div id="profile-pending" class="pending-tip" style="display:none;"></div>
+    <div class="profile-actions">
+      <input type="file" id="avatar-file" accept="image/jpeg,image/png" style="display:none" onchange="onAvatarPick()">
+      <button class="btn outline" onclick="document.getElementById('avatar-file').click()">更换头像</button>
+      <button class="btn outline" onclick="openNicknameDialog()">修改昵称</button>
+    </div>
+    <div class="section">
+      <div class="card">
+        <div style="font-weight:600;margin-bottom:4px;">修改登录密码</div>
+        <div class="field"><label>旧密码</label><input type="password" id="pwd-old" placeholder="请输入当前密码"></div>
+        <div class="field"><label>新密码（至少 6 位）</label><input type="password" id="pwd-new" placeholder="设置新密码"></div>
+        <div class="field"><label>确认新密码</label><input type="password" id="pwd-new2" placeholder="再次输入新密码"></div>
+        <button class="btn primary" onclick="changePassword()">保存密码</button>
+        <div class="err" id="pwd-msg"></div>
+      </div>
+    </div>
+    <div class="section">
+      <button class="btn outline" style="color:var(--red);" onclick="logout()">退出登录</button>
+    </div>
+  </div>
+
+  <!-- 修改昵称弹窗 -->
+  <div class="rename-mask" id="nickname-mask">
+    <div class="rename-dialog">
+      <h3>修改昵称</h3>
+      <div class="field"><label>新昵称（1–20 字，可重复，不用于登录）</label><input type="text" id="nickname-input" maxlength="20" placeholder="请输入新昵称"></div>
+      <div class="err" id="nickname-err"></div>
+      <div class="rename-actions">
+        <button class="cancel" onclick="closeNicknameDialog()">取消</button>
+        <button class="ok" onclick="submitNickname()">保存</button>
+      </div>
+    </div>
+  </div>
+
   <div class="view" id="view-settings">
     <div class="topbar" style="background:var(--card);color:var(--text);">
       <div class="row">
@@ -542,16 +610,6 @@
       <div class="set-row">当前账号<span id="settings-username" style="font-weight:600;margin-left:auto;"></span></div>
       <div class="set-row"><button class="btn outline" onclick="logout()">退出登录</button></div>
     </div>
-    <div class="set-group">
-      <div style="padding:16px;">
-        <div style="font-weight:600;margin-bottom:4px;">修改登录密码</div>
-        <div class="field"><label>旧密码</label><input type="password" id="pwd-old" placeholder="请输入当前密码"></div>
-        <div class="field"><label>新密码（至少 6 位）</label><input type="password" id="pwd-new" placeholder="设置新密码"></div>
-        <div class="field"><label>确认新密码</label><input type="password" id="pwd-new2" placeholder="再次输入新密码"></div>
-        <button class="btn primary" onclick="changePassword()">保存密码</button>
-        <div class="err" id="pwd-msg"></div>
-      </div>
-    </div>
   </div>
 
   <!-- ===== 管理员：账号管理（全部账号查看 / 审批 / 删除） ===== -->
@@ -571,6 +629,9 @@
       <div class="muted" style="font-size:13px;margin:0 2px 12px;">共全部注册账号；待审核账号可通过或删除，其余账号可删除（不能删除当前登录的自己）。</div>
       <div id="user-list"></div>
       <div id="user-empty" class="muted" style="text-align:center;padding:40px 0;display:none;">暂无符合条件的账号</div>
+      <div style="font-size:15px;font-weight:600;margin:22px 2px 12px;">资料申请（头像 / 昵称）</div>
+      <div id="req-list"></div>
+      <div id="req-empty" class="muted" style="text-align:center;padding:24px 0;display:none;">暂无待处理的资料申请</div>
     </div>
   </div>
 
@@ -797,6 +858,8 @@ const state = {
   username: localStorage.getItem("username") || "",
   role: localStorage.getItem("role") || "user",   // admin 管理员 / user 普通用户
   currentId: null,    // 当前登录账号 id（来自 /api/me），用于禁止删除自己
+  nickname: "",       // 当前已生效显示昵称
+  avatar: "",         // 当前已生效头像文件名
   deckId: null,
   deckName: "",
   questions: [],   // 当前练习的题目数组
@@ -900,6 +963,7 @@ const NAV_PARENT = {
   "view-sheet": "view-quiz",
   "view-edit": "view-quiz",
   "view-wrong": "view-deck",
+  "view-profile": "view-home",
   "view-settings": "view-home",
   "view-admin": "view-settings",
   "view-import": "view-home",
@@ -2101,6 +2165,8 @@ function logout() {
   state.username = "";
   state.role = "user";
   state.currentId = null;
+  state.nickname = "";
+  state.avatar = "";
   go("view-login");
 }
 
@@ -2134,6 +2200,103 @@ async function changePassword() {
   } catch (e) { msg.textContent = e.message; }
 }
 
+/* ================= 我的：头像 / 昵称 ================= */
+function avatarUrl(name) { return name ? "/uploads/" + name : ""; }
+
+async function goProfile() {
+  go("view-profile");
+  await loadProfile();
+}
+
+async function loadProfile() {
+  try {
+    const p = await api("/api/profile");
+    state.nickname = p.nickname || "";
+    state.avatar = p.avatar || "";
+    renderProfile(p);
+  } catch (e) { /* 拉取失败时保持占位 */ }
+}
+
+function renderProfile(p) {
+  const avatarEl = document.getElementById("profile-avatar");
+  avatarEl.innerHTML = p.avatar
+    ? `<img src="${avatarUrl(p.avatar)}" alt="头像">` : "👤";
+  document.getElementById("profile-name").textContent = p.nickname || p.username;
+  document.getElementById("profile-sub").textContent = "登录名：" + p.username;
+  const roleTag = document.getElementById("profile-role-tag");
+  roleTag.innerHTML = p.role === "admin"
+    ? `<span style="color:#2563eb;border:1px solid #2563eb;border-radius:6px;padding:1px 7px;font-size:11px;">管理员</span>`
+    : `<span style="color:var(--sub);border:1px solid var(--line);border-radius:6px;padding:1px 7px;font-size:11px;">普通用户</span>`;
+  const tip = document.getElementById("profile-pending");
+  if (p.pending) {
+    const label = p.pending.type === "avatar" ? "头像" : "昵称";
+    const value = p.pending.type === "avatar" ? "新头像" : "「" + p.pending.payload + "」";
+    tip.style.display = "";
+    tip.textContent = `您提交的${label}修改（${value}）正在等待管理员审核，审核通过后生效。`;
+  } else {
+    tip.style.display = "none";
+  }
+}
+
+function loadImageFile(f) {
+  return new Promise((res, rej) => {
+    const im = new Image();
+    im.onload = () => res(im);
+    im.onerror = rej;
+    im.src = URL.createObjectURL(f);
+  });
+}
+
+async function onAvatarPick() {
+  const input = document.getElementById("avatar-file");
+  const f = input.files && input.files[0];
+  if (!f) return;
+  if (!["image/jpeg", "image/png"].includes(f.type)) { alert("仅支持 JPG / PNG 图片"); input.value = ""; return; }
+  if (f.size > 2 * 1024 * 1024) { alert("头像图片不能超过 2MB"); input.value = ""; return; }
+  try {
+    const img = await loadImageFile(f);
+    const size = 256;
+    const canvas = document.createElement("canvas");
+    canvas.width = size; canvas.height = size;
+    const ctx = canvas.getContext("2d");
+    const side = Math.min(img.width, img.height);
+    const sx = (img.width - side) / 2, sy = (img.height - side) / 2;
+    ctx.drawImage(img, sx, sy, side, side, 0, 0, size, size);
+    const blob = await new Promise(res => canvas.toBlob(res, f.type, 0.9));
+    input.value = "";
+    const fd = new FormData();
+    fd.append("file", blob, f.name || "avatar.png");
+    await api("/api/profile/avatar", { method: "POST", body: fd });
+    await loadProfile();
+  } catch (e) { alert("上传失败：" + e.message); }
+}
+
+function openNicknameDialog() {
+  const input = document.getElementById("nickname-input");
+  input.value = state.nickname || "";
+  document.getElementById("nickname-err").textContent = "";
+  document.getElementById("nickname-mask").classList.add("show");
+  input.focus();
+}
+function closeNicknameDialog() {
+  document.getElementById("nickname-mask").classList.remove("show");
+}
+async function submitNickname() {
+  const input = document.getElementById("nickname-input");
+  const err = document.getElementById("nickname-err");
+  const nickname = input.value.trim();
+  if (!nickname) { err.textContent = "昵称不能为空"; return; }
+  if (nickname.length > 20) { err.textContent = "昵称不能超过 20 个字"; return; }
+  try {
+    await api("/api/profile/nickname", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ nickname })
+    });
+    closeNicknameDialog();
+    await loadProfile();
+  } catch (e) { err.textContent = e.message; }
+}
+
 function goSettings() { loadSettings(); go("view-settings"); }
 
 /* ================= 管理员：账号管理（全部账号查看 / 审批 / 删除） ================= */
@@ -2145,6 +2308,7 @@ async function goAdmin() {
   ["all", "pending", "active"].forEach(k =>
     document.getElementById("filter-" + k)?.classList.toggle("on", k === userFilter));
   await loadUsers();
+  await loadProfileRequests();
 }
 
 // 切换筛选条件并刷新列表
@@ -2190,14 +2354,17 @@ async function loadUsers() {
     const delBtn = isSelf
       ? `<button class="btn outline" disabled style="color:#9ca3af;">当前账号</button>`
       : `<button class="btn outline" style="color:#dc2626;" onclick="deleteUser(${u.id})">删除</button>`;
+    const av = u.avatar ? `<img src="${avatarUrl(u.avatar)}" alt="头像">` : "👤";
+    const name = u.nickname || u.username;
     return `
     <div class="card" style="display:flex;align-items:center;gap:12px;padding:14px 16px;margin-bottom:10px;">
+      <div class="avatar-circle sm">${av}</div>
       <div style="flex:1;min-width:0;">
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-          <span style="font-weight:600;">${escapeHtml(u.username)}</span>
+          <span style="font-weight:600;">${escapeHtml(name)}</span>
           ${roleTag}${statusTag}
         </div>
-        <div class="muted" style="font-size:12px;margin-top:5px;">${u.deck_count ?? 0} 套题库 · 注册于 ${escapeHtml(u.created_at || "-")}</div>
+        <div class="muted" style="font-size:12px;margin-top:5px;">登录名 ${escapeHtml(u.username)} · ${u.deck_count ?? 0} 套题库 · ${escapeHtml(u.created_at || "-")}</div>
       </div>
       <div style="display:flex;gap:8px;flex-shrink:0;">${approveBtn}${delBtn}</div>
     </div>`;
@@ -2219,6 +2386,53 @@ async function deleteUser(uid) {
     await api(`/api/users/${uid}`, { method: "DELETE" });
     await loadUsers();
   } catch (e) { alert("操作失败：" + e.message); }
+}
+
+// 拉取待审批的头像 / 昵称申请并渲染
+async function loadProfileRequests() {
+  const listEl = document.getElementById("req-list");
+  const emptyEl = document.getElementById("req-empty");
+  let reqs = [];
+  try {
+    reqs = await api("/api/profile/requests");
+  } catch (e) {
+    listEl.innerHTML = `<div class="muted" style="text-align:center;padding:24px 0;">加载失败：${escapeHtml(e.message)}</div>`;
+    emptyEl.style.display = "none";
+    return;
+  }
+  if (!reqs.length) { listEl.innerHTML = ""; emptyEl.style.display = ""; return; }
+  emptyEl.style.display = "none";
+  listEl.innerHTML = reqs.map(r => {
+    const av = r.avatar ? `<img src="${avatarUrl(r.avatar)}" alt="头像">` : "👤";
+    const who = r.nickname || r.username;
+    const isAvatar = r.type === "avatar";
+    const content = isAvatar
+      ? `<img src="${avatarUrl(r.payload)}" alt="申请头像" style="width:48px;height:48px;border-radius:12px;object-fit:cover;">`
+      : `新昵称：「${escapeHtml(r.payload)}」`;
+    return `
+    <div class="req-card">
+      <div class="avatar-circle sm">${av}</div>
+      <div class="req-main">
+        <div class="req-title">${escapeHtml(who)} <span class="muted">（登录名 ${escapeHtml(r.username)}）</span></div>
+        <div class="req-meta">${isAvatar ? "头像申请" : "昵称申请"} · ${content} · ${escapeHtml(r.created_at || "-")}</div>
+      </div>
+      <div class="req-actions">
+        <button class="btn primary" onclick="approveProfileRequest(${r.id})">通过</button>
+        <button class="btn outline" style="color:#dc2626;" onclick="rejectProfileRequest(${r.id})">拒绝</button>
+      </div>
+    </div>`;
+  }).join("");
+}
+
+async function approveProfileRequest(id) {
+  try { await api(`/api/profile/requests/${id}/approve`, { method: "POST" }); await loadProfileRequests(); }
+  catch (e) { alert("操作失败：" + e.message); }
+}
+
+async function rejectProfileRequest(id) {
+  if (!confirm("确定拒绝该资料申请吗？被拒绝后用户可重新提交。")) return;
+  try { await api(`/api/profile/requests/${id}/reject`, { method: "POST" }); await loadProfileRequests(); }
+  catch (e) { alert("操作失败：" + e.message); }
 }
 
 /* ================= 上传题库 ================= */
@@ -2726,6 +2940,15 @@ bindSwipe();
   if (renameInput) renameInput.addEventListener("keydown", (e) => { if (e.key === "Enter") submitRename(); });
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && renameMask && renameMask.classList.contains("show")) closeRenameDialog();
+  });
+
+  // 修改昵称弹窗：取消 / 点遮罩关闭 / 回车提交 / Esc 关闭
+  const nickMask = document.getElementById("nickname-mask");
+  const nickInput = document.getElementById("nickname-input");
+  if (nickMask) nickMask.addEventListener("click", (e) => { if (e.target === nickMask) closeNicknameDialog(); });
+  if (nickInput) nickInput.addEventListener("keydown", (e) => { if (e.key === "Enter") submitNickname(); });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && nickMask && nickMask.classList.contains("show")) closeNicknameDialog();
   });
 
   if (!state.token) { go("view-login"); return; }

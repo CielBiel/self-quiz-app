@@ -36,6 +36,8 @@ def init_db() -> None:
             password_hash TEXT NOT NULL,
             role         TEXT NOT NULL DEFAULT 'user',
             status       TEXT NOT NULL DEFAULT 'active',
+            nickname     TEXT NOT NULL DEFAULT '',    -- 显示昵称（可重复，不用于登录）
+            avatar       TEXT NOT NULL DEFAULT '',    -- 头像文件名（存 uploads 目录，空为默认占位）
             created_at   TEXT DEFAULT (datetime('now','localtime'))
         )
         """
@@ -102,6 +104,23 @@ def init_db() -> None:
         """
     )
 
+    # 资料申请表：普通用户提交头像 / 昵称修改，管理员审批通过后才写入 users 表
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS profile_requests (
+            id          INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            type        TEXT NOT NULL,                  -- avatar 头像 / nickname 昵称
+            payload     TEXT NOT NULL,                  -- avatar: 文件名；nickname: 新昵称
+            status      TEXT NOT NULL DEFAULT 'pending', -- pending 待审 / approved 通过 / rejected 拒绝
+            reviewer_id INTEGER REFERENCES users(id),
+            created_at  TEXT DEFAULT (datetime('now','localtime')),
+            reviewed_at TEXT
+        )
+        """
+    )
+    cur.execute("CREATE INDEX IF NOT EXISTS idx_profile_req_user ON profile_requests(user_id, status)")
+
     # 设置表：按账号存放个人练习偏好（乱序、自动跳转、错题阈值等），(owner_id, key) 唯一
     cur.execute(
         """
@@ -118,6 +137,10 @@ def init_db() -> None:
     user_cols = {row["name"] for row in cur.execute("PRAGMA table_info(users)").fetchall()}
     if "status" not in user_cols:
         cur.execute("ALTER TABLE users ADD COLUMN status TEXT NOT NULL DEFAULT 'active'")
+    if "nickname" not in user_cols:
+        cur.execute("ALTER TABLE users ADD COLUMN nickname TEXT NOT NULL DEFAULT ''")
+    if "avatar" not in user_cols:
+        cur.execute("ALTER TABLE users ADD COLUMN avatar TEXT NOT NULL DEFAULT ''")
 
     # ---- 旧库兼容迁移：老库 records 表没有 streak 列时补齐 ----
     columns = {row["name"] for row in cur.execute("PRAGMA table_info(records)").fetchall()}

@@ -57,6 +57,8 @@ def _row_to_user(r) -> dict:
         "username": r["username"],
         "role": r["role"],
         "status": r["status"],
+        "nickname": r["nickname"] if "nickname" in r.keys() else "",
+        "avatar": r["avatar"] if "avatar" in r.keys() else "",
         "created_at": r["created_at"],
     }
 
