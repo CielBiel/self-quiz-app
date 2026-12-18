@@ -91,11 +91,13 @@ def import_file(file_path: str, owner_id: int, deck_name: str | None = None, sou
         )
         question_id = cur_q.lastrowid
 
-        for opt in it["options"]:
-            conn.execute(
-                "INSERT INTO options (question_id, label, text) VALUES (?, ?, ?)",
-                (question_id, opt["label"], opt["text"]),
-            )
+        # 判断题不写字母选项表（前端用对错按钮作答），双保险过滤残留
+        if it["type"] != "judge":
+            for opt in it["options"]:
+                conn.execute(
+                    "INSERT INTO options (question_id, label, text) VALUES (?, ?, ?)",
+                    (question_id, opt["label"], opt["text"]),
+                )
         existing_contents.add(it["content"])
         imported += 1
 

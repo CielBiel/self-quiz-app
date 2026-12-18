@@ -25,8 +25,18 @@ def grade(qtype: str, user_answer: str, correct_answer: str):
         correct_set = set(ch for ch in correct if ch.isalpha())
         return user_set == correct_set
 
-    # 单选、判断：字符串归一后比较
-    return user.replace(" ", "") == correct.replace(" ", "")
+    # 判断题：兼容历史提交成 A/B 的作答，映射 A→对、B→错后归一比较
+    if qtype == "judge":
+        user = user.replace(" ", "")
+        correct = correct.replace(" ", "")
+        if user in ("A", "对", "正确", "√", "T", "t", "是"):
+            user = "对"
+        elif user in ("B", "错", "错误", "×", "F", "f", "否"):
+            user = "错"
+        return user == correct
+
+    # 单选：字符串归一后比较
+    return user == correct
 
 
 def _wrong_remove_threshold(conn, owner_id: int) -> int:

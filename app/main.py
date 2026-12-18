@@ -347,13 +347,14 @@ def update_question(question_id: int, body: QuestionEditBody, current: dict = De
         """,
         (body.type, body.content.strip(), answer, body.analysis.strip(), question_id),
     )
-    # 整体替换选项：先清旧选项，再写入新选项
+    # 整体替换选项：先清旧选项，再写入新选项；判断题不写字母选项表
     conn.execute("DELETE FROM options WHERE question_id=?", (question_id,))
-    for opt in body.options:
-        conn.execute(
-            "INSERT INTO options (question_id, label, text) VALUES (?, ?, ?)",
-            (question_id, opt.label.strip(), opt.text.strip()),
-        )
+    if body.type != "judge":
+        for opt in body.options:
+            conn.execute(
+                "INSERT INTO options (question_id, label, text) VALUES (?, ?, ?)",
+                (question_id, opt.label.strip(), opt.text.strip()),
+            )
     conn.commit()
     conn.close()
     return {"ok": True}
@@ -412,11 +413,13 @@ def add_question(deck_id: int, body: QuestionEditBody, current: dict = Depends(a
         (deck_id, body.type, content, answer, body.analysis.strip(), order_no + 1),
     )
     question_id = cur.lastrowid
-    for opt in body.options:
-        conn.execute(
-            "INSERT INTO options (question_id, label, text) VALUES (?, ?, ?)",
-            (question_id, opt.label.strip(), opt.text.strip()),
-        )
+    # 判断题不写字母选项表（前端用对错按钮作答）
+    if body.type != "judge":
+        for opt in body.options:
+            conn.execute(
+                "INSERT INTO options (question_id, label, text) VALUES (?, ?, ?)",
+                (question_id, opt.label.strip(), opt.text.strip()),
+            )
     conn.commit()
     conn.close()
     return {"id": question_id}

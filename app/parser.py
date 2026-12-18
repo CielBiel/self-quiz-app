@@ -174,6 +174,9 @@ def parse_paragraphs(ps: List[str]) -> Tuple[List[Dict], List[str]]:
         # 4) 选项行（客观题收集）
         m_opt = RE_OPTION.match(line)
         if m_opt and current is not None and current["type"] in ("single", "multi", "judge"):
+            # 判断题只存「对/错」答案，不收集 A/B 字母选项（前端用对错按钮作答）
+            if current["type"] == "judge":
+                continue
             label = m_opt.group(1)
             text = _strip_marks(m_opt.group(2))
             is_correct = any(m in m_opt.group(2) for m in _RIGHT_MARKS)

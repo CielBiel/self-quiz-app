@@ -1432,8 +1432,10 @@ function renderQuestion() {
   const essayBox = document.getElementById("essay-box");
 
   // 单选/多选：渲染选项；多选先勾选，点提交按钮再判分
-  optsBox.style.display = q.options.length ? "flex" : "none";
-  if (q.options.length) {
+  // 判断题只显示对错按钮（judge-box），不渲染 A/B 字母选项组
+  const isJudge = q.type === "judge";
+  optsBox.style.display = (!isJudge && q.options.length) ? "flex" : "none";
+  if (!isJudge && q.options.length) {
     const clickFn = q.type === "multi" ? "toggleMulti" : "chooseOption";
     // 选项乱序：仅打乱展示顺序，判分仍按原标号比对；判断题不走此列表
     const opts = state.shuffleOptions ? shuffle([...q.options]) : q.options;
@@ -1498,9 +1500,10 @@ function renderReview() {
   const essayBox = document.getElementById("essay-box");
   const correctSet = (q.answer || "").match(/[A-H对错]/g) || [];
 
-  // 选项：正确项标绿，其余普通；全部不可点击
-  optsBox.style.display = q.options.length ? "flex" : "none";
-  if (q.options.length) {
+  // 选项：正确项标绿，其余普通；全部不可点击；判断题只显示对错按钮
+  const isJudge = q.type === "judge";
+  optsBox.style.display = (!isJudge && q.options.length) ? "flex" : "none";
+  if (!isJudge && q.options.length) {
     optsBox.innerHTML = q.options.map(o => {
       const ok = correctSet.includes(o.label);
       return `<div class="opt locked ${ok ? "right" : ""}" data-label="${o.label}">
@@ -1780,7 +1783,7 @@ async function saveEdit() {
     content: editState.content,
     answer: editState.answer,
     analysis: editState.analysis,
-    options: editState.options,
+    options: editState.type === "judge" ? [] : editState.options,
   };
   await api(`/api/questions/${editState.id}`, {
     method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
@@ -2397,7 +2400,7 @@ async function saveAddQuestion(continueFlag) {
   relabelAdd();
   const body = {
     type: addState.type, content: addState.content, answer: addState.answer,
-    analysis: addState.analysis, options: addState.options,
+    analysis: addState.analysis, options: addState.type === "judge" ? [] : addState.options,
   };
   if (!body.content.trim()) { alert("题干不能为空"); return; }
   try {
