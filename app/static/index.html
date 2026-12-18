@@ -143,6 +143,7 @@
   .seg{display:flex;gap:6px;}
   .seg span{padding:4px 10px;border-radius:8px;font-size:13px;color:var(--sub);cursor:pointer;}
   .seg span.on{background:var(--primary-soft);color:var(--primary);font-weight:600;}
+  .seg button.on{background:var(--primary-soft);color:var(--primary);border-color:var(--primary);font-weight:600;}
   .stepper{display:flex;align-items:center;gap:12px;flex-shrink:0;}
   .stepper button{width:28px;height:28px;border-radius:8px;border:1px solid var(--line);background:#fff;font-size:16px;color:var(--text);cursor:pointer;line-height:1;padding:0;}
   .stepper .num{min-width:24px;text-align:center;font-weight:600;}
@@ -498,7 +499,7 @@
     </div>
     <div class="set-group" id="admin-entry" style="display:none;">
       <div class="set-row">
-        <div><div>账号审批</div><div class="sub">通过或拒绝待审核的注册申请</div></div>
+        <div><div>账号管理</div><div class="sub">查看全部账号，审批或删除注册账号</div></div>
         <button class="btn outline" onclick="goAdmin()">管理</button>
       </div>
     </div>
@@ -518,18 +519,23 @@
     </div>
   </div>
 
-  <!-- ===== 管理员：账号审批 ===== -->
+  <!-- ===== 管理员：账号管理（全部账号查看 / 审批 / 删除） ===== -->
   <div class="view" id="view-admin">
     <div class="topbar" style="background:#fff;color:var(--text);">
       <div class="row">
         <div class="back" onclick="goSettings()">‹</div>
-        <div style="font-size:17px;font-weight:600;">账号审批</div>
+        <div style="font-size:17px;font-weight:600;">账号管理</div>
       </div>
     </div>
     <div class="section">
-      <div class="muted" style="font-size:13px;margin:4px 2px 12px;">以下账号已提交注册，等待你通过后即可登录；拒绝则删除该申请。</div>
-      <div id="pending-list"></div>
-      <div id="pending-empty" class="muted" style="text-align:center;padding:40px 0;display:none;">暂无待审核的注册申请</div>
+      <div class="seg" style="display:flex;gap:8px;margin-bottom:14px;">
+        <button class="btn outline" id="filter-all" onclick="setUserFilter('all')">全部</button>
+        <button class="btn outline" id="filter-pending" onclick="setUserFilter('pending')">待审核</button>
+        <button class="btn outline" id="filter-active" onclick="setUserFilter('active')">已通过</button>
+      </div>
+      <div class="muted" style="font-size:13px;margin:0 2px 12px;">共全部注册账号；待审核账号可通过或删除，其余账号可删除（不能删除当前登录的自己）。</div>
+      <div id="user-list"></div>
+      <div id="user-empty" class="muted" style="text-align:center;padding:40px 0;display:none;">暂无符合条件的账号</div>
     </div>
   </div>
 
@@ -741,6 +747,7 @@ const state = {
   token: localStorage.getItem("token") || "",
   username: localStorage.getItem("username") || "",
   role: localStorage.getItem("role") || "user",   // admin 管理员 / user 普通用户
+  currentId: null,    // 当前登录账号 id（来自 /api/me），用于禁止删除自己
   deckId: null,
   deckName: "",
   questions: [],   // 当前练习的题目数组
@@ -943,6 +950,7 @@ async function doLogin() {
     state.token = data.token;
     state.username = data.username;
     state.role = data.role || "user";
+    state.currentId = data.id ?? null;
     localStorage.setItem("token", data.token);
     localStorage.setItem("username", data.username);
     localStorage.setItem("role", state.role);
@@ -1912,6 +1920,7 @@ function logout() {
   state.token = "";
   state.username = "";
   state.role = "user";
+  state.currentId = null;
   go("view-login");
 }
 
@@ -1947,56 +1956,88 @@ async function changePassword() {
 
 function goSettings() { loadSettings(); go("view-settings"); }
 
-/* ================= 管理员：账号审批 ================= */
-// 进入审批页并拉取待审核列表
+/* ================= 管理员：账号管理（全部账号查看 / 审批 / 删除） ================= */
+let userFilter = "all";   // all 全部 / pending 待审核 / active 已通过
+
+// 进入账号管理页
 async function goAdmin() {
   go("view-admin");
-  await loadPending();
+  ["all", "pending", "active"].forEach(k =>
+    document.getElementById("filter-" + k)?.classList.toggle("on", k === userFilter));
+  await loadUsers();
 }
 
-// 拉取待审核账号并渲染
-async function loadPending() {
-  const listEl = document.getElementById("pending-list");
-  const emptyEl = document.getElementById("pending-empty");
+// 切换筛选条件并刷新列表
+function setUserFilter(f) {
+  userFilter = f;
+  ["all", "pending", "active"].forEach(k => {
+    const btn = document.getElementById("filter-" + k);
+    if (btn) btn.classList.toggle("on", k === f);
+  });
+  loadUsers();
+}
+
+// 拉取全部账号，按当前筛选渲染
+async function loadUsers() {
+  const listEl = document.getElementById("user-list");
+  const emptyEl = document.getElementById("user-empty");
   let users = [];
   try {
-    users = await api("/api/users/pending");
+    users = await api("/api/users");
   } catch (e) {
     listEl.innerHTML = `<div class="muted" style="text-align:center;padding:24px 0;">加载失败：${escapeHtml(e.message)}</div>`;
     emptyEl.style.display = "none";
     return;
   }
+  if (userFilter !== "all") users = users.filter(u => u.status === userFilter);
+
   if (!users.length) {
     listEl.innerHTML = "";
     emptyEl.style.display = "";
     return;
   }
   emptyEl.style.display = "none";
-  listEl.innerHTML = users.map(u => `
+  listEl.innerHTML = users.map(u => {
+    const isSelf = state.currentId === u.id;
+    const roleTag = u.role === "admin"
+      ? `<span style="color:#2563eb;border:1px solid #2563eb;border-radius:6px;padding:1px 7px;font-size:11px;">管理员</span>`
+      : `<span style="color:#6b7280;border:1px solid #d1d5db;border-radius:6px;padding:1px 7px;font-size:11px;">普通用户</span>`;
+    const statusTag = u.status === "pending"
+      ? `<span style="color:#d97706;border:1px solid #d97706;border-radius:6px;padding:1px 7px;font-size:11px;">待审核</span>`
+      : `<span style="color:#16a34a;border:1px solid #16a34a;border-radius:6px;padding:1px 7px;font-size:11px;">已通过</span>`;
+    const approveBtn = u.status === "pending"
+      ? `<button class="btn primary" onclick="approveUser(${u.id})">通过</button>` : "";
+    const delBtn = isSelf
+      ? `<button class="btn outline" disabled style="color:#9ca3af;">当前账号</button>`
+      : `<button class="btn outline" style="color:#dc2626;" onclick="deleteUser(${u.id})">删除</button>`;
+    return `
     <div class="card" style="display:flex;align-items:center;gap:12px;padding:14px 16px;margin-bottom:10px;">
       <div style="flex:1;min-width:0;">
-        <div style="font-weight:600;">${escapeHtml(u.username)}</div>
-        <div class="muted" style="font-size:12px;">申请时间：${escapeHtml(u.created_at || "-")}</div>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <span style="font-weight:600;">${escapeHtml(u.username)}</span>
+          ${roleTag}${statusTag}
+        </div>
+        <div class="muted" style="font-size:12px;margin-top:5px;">${u.deck_count ?? 0} 套题库 · 注册于 ${escapeHtml(u.created_at || "-")}</div>
       </div>
-      <button class="btn outline" style="color:#16a34a;" onclick="rejectPending(${u.id})">拒绝</button>
-      <button class="btn primary" onclick="approvePending(${u.id})">通过</button>
-    </div>`).join("");
+      <div style="display:flex;gap:8px;flex-shrink:0;">${approveBtn}${delBtn}</div>
+    </div>`;
+  }).join("");
 }
 
 // 通过审核：账号置为 active，之后即可登录
-async function approvePending(uid) {
+async function approveUser(uid) {
   try {
     await api(`/api/users/${uid}/approve`, { method: "POST" });
-    await loadPending();
+    await loadUsers();
   } catch (e) { alert("操作失败：" + e.message); }
 }
 
-// 拒绝申请：删除该注册记录，用户名可再次注册
-async function rejectPending(uid) {
-  if (!confirm("确定拒绝该注册申请吗？拒绝后将删除此账号。")) return;
+// 删除账号：其下题库、题目、记录级联清除；不能删除当前登录的自己
+async function deleteUser(uid) {
+  if (!confirm("确定删除该账号吗？其名下题库、题目和作答记录会一并清除，且不可恢复。")) return;
   try {
     await api(`/api/users/${uid}`, { method: "DELETE" });
-    await loadPending();
+    await loadUsers();
   } catch (e) { alert("操作失败：" + e.message); }
 }
 
@@ -2484,6 +2525,7 @@ bindSwipe();
     const me = await api("/api/me");
     state.username = me.username;
     state.role = me.role || "user";
+    state.currentId = me.id;
     localStorage.setItem("username", me.username);
     localStorage.setItem("role", state.role);
   } catch (e) {

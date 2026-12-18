@@ -80,11 +80,18 @@ def verify_login(username: str, password: str) -> dict | None:
 
 
 def list_users() -> list[dict]:
-    """列出全部账号（管理员用）。"""
+    """列出全部账号（管理员用），附带名下题库数量 deck_count。"""
     conn = get_conn()
     rows = conn.execute("SELECT * FROM users ORDER BY id").fetchall()
+    result = []
+    for r in rows:
+        u = _row_to_user(r)
+        u["deck_count"] = conn.execute(
+            "SELECT COUNT(*) AS c FROM decks WHERE owner_id=?", (r["id"],)
+        ).fetchone()["c"]
+        result.append(u)
     conn.close()
-    return [_row_to_user(r) for r in rows]
+    return result
 
 
 def list_pending_users() -> list[dict]:

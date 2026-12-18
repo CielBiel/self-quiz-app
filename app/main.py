@@ -111,7 +111,7 @@ def login(body: LoginBody):
         raise HTTPException(status_code=401, detail="用户名或密码错误")
     if user["status"] != "active":
         raise HTTPException(status_code=403, detail="账号待审核，请联系管理员通过后再登录")
-    return {"token": auth.create_token(user), "username": user["username"], "role": user["role"]}
+    return {"token": auth.create_token(user), "id": user["id"], "username": user["username"], "role": user["role"]}
 
 
 @app.post("/api/register")
