@@ -706,7 +706,8 @@ const state = {
   stats: null,     // 错题/收藏数量统计
   sessionResults: {},  // 本轮作答覆盖层：{题目id: 'correct'|'wrong'}，仅用于答题卡本轮上色，不写后端
   answers: {},         // 本轮每题作答记录：{题目id: {answer, correct, times, accuracy, streak, is_wrong}}，用于切题回来恢复结果并锁定
-  guardArmed: false,    // 再按一次待确认状态：首次返回置位，第二次返回才回退/退出
+  guardArmed: false,    // 首页双击退出：是否处于“再按一次退出”的待确认状态
+  guardTime: 0,         // 第一次返回的时间戳，用于 3 秒窗口判断超时复位
   guardToastTimer: null, // 提示浮层自动隐藏定时器
 };
 
@@ -834,24 +835,30 @@ function goParent() {
   if (parent) go(parent);
 }
 
-/* 监听系统/浏览器返回：首次拦截停留并提示，第二次才回退/退出；不设超时 */
+/* 监听系统/浏览器返回：中间层级一次直接回上一级（不提示），仅首页 3 秒双击退出 */
 function onNavPopState() {
   const cur = currentView();
   // 登录页等未纳入层级的视图：不干预历史
   if (cur !== "view-home" && !NAV_PARENT[cur]) return;
 
-  // 已处于待确认：第二次返回，真正执行回退 / 退出
-  if (state.guardArmed) {
-    state.guardArmed = false;
-    if (cur === "view-home") return;  // 最外层：放行离开站点，不补位
+  // 中间层级：直接回上一级，不弹提示；补位一条当前层级历史，保证逐级链不断
+  if (cur !== "view-home") {
     goParent();
+    history.pushState({ nav: NAV_PARENT[cur] }, "");
     return;
   }
 
-  // 第一次返回：拦住停留，补位历史并提示（隔多久回来都先拦一次，不超时复位）
-  state.guardArmed = true;
-  history.pushState({ nav: cur }, "");
-  showGuardToast(cur === "view-home" ? "再按一次退出" : "再按一次返回上一级");
+  // 最外层首页：双击退出，3 秒窗口内第二次返回直接退出，超时复位为第一次
+  const now = Date.now();
+  if (!state.guardArmed || now - state.guardTime > 3000) {
+    state.guardArmed = true;
+    state.guardTime = now;
+    history.pushState({ nav: "view-home" }, "");
+    showGuardToast("再按一次退出");
+  } else {
+    state.guardArmed = false;
+    // 不补位，交给浏览器后退离开站点
+  }
 }
 window.addEventListener("popstate", onNavPopState);
 
