@@ -184,6 +184,17 @@ def import_file(file_path: str, owner_id: int, deck_name: str | None = None, sou
     if existing:
         deck_id = existing["id"]
         name = existing["name"]
+        # 若旧题库此前被删进回收站（deleted_at 非空），重新上传时先恢复，
+        # 否则新题会挂在已删除题库下，前端“我的题库”列表过滤后看不到。
+        if existing["deleted_at"]:
+            conn.execute(
+                """
+                UPDATE decks SET deleted_at = NULL,
+                      updated_at = datetime('now','localtime')
+                WHERE id = ?
+                """,
+                (deck_id,),
+            )
     else:
         name = deck_name or source.rsplit(".", 1)[0]
         cur = conn.execute(
