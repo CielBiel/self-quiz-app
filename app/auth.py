@@ -89,7 +89,7 @@ def list_users() -> list[dict]:
     for r in rows:
         u = _row_to_user(r)
         u["deck_count"] = conn.execute(
-            "SELECT COUNT(*) AS c FROM decks WHERE owner_id=?", (r["id"],)
+            "SELECT COUNT(*) AS c FROM decks WHERE owner_id=? AND deleted_at IS NULL", (r["id"],)
         ).fetchone()["c"]
         result.append(u)
     conn.close()

@@ -400,6 +400,10 @@
           <div class="ec-icon">✅</div>
           <div><div class="ec-t">模拟考试</div><div class="ec-s">选题库组卷考试</div></div>
         </div>
+        <div class="entry-card" onclick="goTrash()">
+          <div class="ec-icon">🗑️</div>
+          <div><div class="ec-t">回收站</div><div class="ec-s">找回误删的题库与题目</div></div>
+        </div>
       </div>
     </div>
   </div>
@@ -638,6 +642,25 @@
     </div>
     <div class="section">
       <div class="card" id="chop-list"></div>
+    </div>
+  </div>
+
+  <!-- ===== 回收站（误删题库/题目，14 天内可找回） ===== -->
+  <div class="view" id="view-trash">
+    <div class="topbar" style="background:var(--card);color:var(--text);">
+      <div class="row">
+        <div class="back" onclick="goParent()">‹</div>
+        <div style="font-size:17px;font-weight:600;">回收站</div>
+        <button class="btn outline" style="margin-left:auto;width:auto;padding:8px 14px;font-size:13px;color:#dc2626;" onclick="emptyTrash()">清空</button>
+      </div>
+    </div>
+    <div class="section">
+      <div style="font-size:14px;font-weight:600;color:var(--sub);margin-bottom:10px;">已删除题库</div>
+      <div id="trash-deck-list"></div>
+    </div>
+    <div class="section">
+      <div style="font-size:14px;font-weight:600;color:var(--sub);margin-bottom:10px;">已删除题目</div>
+      <div id="trash-question-list"></div>
     </div>
   </div>
 
@@ -1544,7 +1567,7 @@ async function saveDeckOrder() {
 async function deleteDeck(deckId) {
   const card = document.querySelector(`.qb-card[data-id="${deckId}"]`);
   const name = card ? card.dataset.name : "该题库";
-  if (!confirm(`确定删除整套题库《${name}》吗？\n其下所有题目、错题与收藏记录将一并删除，不可恢复。`)) return;
+  if (!confirm(`确定删除整套题库《${name}》吗？\n删除后将移入回收站，14 天内可找回。`)) return;
   try {
     await api(`/api/decks/${deckId}`, { method: "DELETE" });
     await refreshDecksInEdit();  // 删除后留在编辑态，可继续拖拽/删除
@@ -2267,13 +2290,101 @@ async function saveEdit() {
 
 async function deleteCurrent() {
   if (!state.isOwner) { alert("仅题库主人可删除"); return; }
-  if (!confirm("确定删除这道题吗？删除后不可恢复。")) return;
+  if (!confirm("确定删除这道题吗？删除后将移入回收站，14 天内可找回。")) return;
   await api(`/api/questions/${editState.id}`, { method: "DELETE" });
   state.questions.splice(state.idx, 1);
   if (state.questions.length === 0) { goSheet(); return; }
   if (state.idx >= state.questions.length) state.idx = state.questions.length - 1;
   renderQuestion();
   goQuiz();
+}
+
+/* ================= 回收站 ================= */
+function goTrash() {
+  go("view-trash");
+  loadTrash();
+}
+
+async function loadTrash() {
+  const data = await api("/api/trash");
+  renderTrashDecks(data.decks || []);
+  renderTrashQuestions(data.questions || []);
+}
+
+function renderTrashDecks(decks) {
+  const box = document.getElementById("trash-deck-list");
+  if (!decks.length) {
+    box.innerHTML = `<div class="card" style="text-align:center;color:var(--sub);font-size:13px;padding:24px 12px;">暂无已删除的题库</div>`;
+    return;
+  }
+  box.innerHTML = decks.map(d => `
+    <div class="card" style="margin-bottom:12px;">
+      <div style="font-size:15px;font-weight:600;margin-bottom:4px;">${escapeHtml(d.name)}</div>
+      <div style="font-size:12px;color:var(--sub);">${d.question_count} 题 · 剩余 ${d.remaining_days} 天</div>
+      <div style="display:flex;gap:10px;margin-top:12px;">
+        <button class="btn primary" style="width:auto;padding:8px 16px;font-size:13px;" onclick="restoreTrashDeck(${d.id})">恢复</button>
+        <button class="btn outline" style="width:auto;padding:8px 16px;font-size:13px;color:#dc2626;" onclick="destroyTrashDeck(${d.id})">彻底删除</button>
+      </div>
+    </div>`).join("");
+}
+
+function renderTrashQuestions(questions) {
+  const box = document.getElementById("trash-question-list");
+  if (!questions.length) {
+    box.innerHTML = `<div class="card" style="text-align:center;color:var(--sub);font-size:13px;padding:24px 12px;">暂无已删除的题目</div>`;
+    return;
+  }
+  box.innerHTML = questions.map(q => {
+    const raw = q.content || "";
+    const snippet = raw.replace(/\s+/g, " ").slice(0, 40);
+    return `
+    <div class="card" style="margin-bottom:12px;">
+      <div style="font-size:14px;font-weight:600;margin-bottom:4px;line-height:1.5;">${escapeHtml(snippet)}${raw.length > 40 ? "…" : ""}</div>
+      <div style="font-size:12px;color:var(--sub);">所属题库：${escapeHtml(q.deck_name || "—")} · 剩余 ${q.remaining_days} 天</div>
+      <div style="display:flex;gap:10px;margin-top:12px;">
+        <button class="btn primary" style="width:auto;padding:8px 16px;font-size:13px;" onclick="restoreTrashQuestion(${q.id})">恢复</button>
+        <button class="btn outline" style="width:auto;padding:8px 16px;font-size:13px;color:#dc2626;" onclick="destroyTrashQuestion(${q.id})">彻底删除</button>
+      </div>
+    </div>`;
+  }).join("");
+}
+
+async function restoreTrashDeck(deckId) {
+  try {
+    await api(`/api/trash/decks/${deckId}/restore`, { method: "POST" });
+    loadTrash();
+  } catch (err) { alert("恢复失败：" + err.message); }
+}
+
+async function destroyTrashDeck(deckId) {
+  if (!confirm("彻底删除后将无法找回，确定删除整套题库吗？")) return;
+  try {
+    await api(`/api/trash/decks/${deckId}`, { method: "DELETE" });
+    loadTrash();
+  } catch (err) { alert("删除失败：" + err.message); }
+}
+
+async function restoreTrashQuestion(questionId) {
+  try {
+    await api(`/api/trash/questions/${questionId}/restore`, { method: "POST" });
+    loadTrash();
+  } catch (err) { alert("恢复失败：" + err.message); }
+}
+
+async function destroyTrashQuestion(questionId) {
+  if (!confirm("彻底删除后将无法找回，确定删除这道题吗？")) return;
+  try {
+    await api(`/api/trash/questions/${questionId}`, { method: "DELETE" });
+    loadTrash();
+  } catch (err) { alert("删除失败：" + err.message); }
+}
+
+async function emptyTrash() {
+  if (!confirm("将清空回收站内全部题库与题目，彻底删除后无法找回。确定继续吗？")) return;
+  try {
+    await api("/api/trash/empty", { method: "POST" });
+    loadTrash();
+  } catch (err) { alert("清空失败：" + err.message); }
 }
 
 function escapeHtml(s) {

@@ -150,26 +150,26 @@ def get_me(current: dict = Depends(auth.require_auth)):
 
 # ---------- 归属校验辅助 ----------
 def _owned_deck(conn, deck_id: int, uid: int):
-    """返回归属当前用户的题库；不属于则返回 None。"""
+    """返回归属当前用户且未删除的题库；不属于或已删除则 None。"""
     return conn.execute(
-        "SELECT * FROM decks WHERE id=? AND owner_id=?", (deck_id, uid)
+        "SELECT * FROM decks WHERE id=? AND owner_id=? AND deleted_at IS NULL", (deck_id, uid)
     ).fetchone()
 
 
 def _owned_question(conn, question_id: int, uid: int):
-    """返回归属当前用户的题目（经所属题库校验）；不属于则返回 None。"""
+    """返回归属当前用户且未删除的题目（经所属题库校验）；不属于或已删除则 None。"""
     return conn.execute(
         """
         SELECT q.* FROM questions q JOIN decks d ON q.deck_id = d.id
-        WHERE q.id=? AND d.owner_id=?
+        WHERE q.id=? AND d.owner_id=? AND q.deleted_at IS NULL
         """,
         (question_id, uid),
     ).fetchone()
 
 
 def _readable_deck(conn, deck_id: int, uid: int):
-    """可读题库：本人所有，或与本人互为好友且题库公开。"""
-    row = conn.execute("SELECT * FROM decks WHERE id=?", (deck_id,)).fetchone()
+    """可读题库：本人所有，或与本人互为好友且题库公开；已删除不可读。"""
+    row = conn.execute("SELECT * FROM decks WHERE id=? AND deleted_at IS NULL", (deck_id,)).fetchone()
     if not row:
         return None
     if row["owner_id"] == uid:
@@ -180,11 +180,11 @@ def _readable_deck(conn, deck_id: int, uid: int):
 
 
 def _readable_question(conn, question_id: int, uid: int):
-    """可读题目：所属题库对本人可读（本人所有或好友公开）。"""
+    """可读题目：所属题库对本人可读（本人所有或好友公开）；已删除不可读。"""
     return conn.execute(
         """
         SELECT q.* FROM questions q JOIN decks d ON q.deck_id = d.id
-        WHERE q.id=? AND (
+        WHERE q.id=? AND q.deleted_at IS NULL AND (
             d.owner_id=?
             OR (d.is_public=1 AND EXISTS (
                 SELECT 1 FROM friendships f
@@ -212,8 +212,8 @@ def list_decks(current: dict = Depends(auth.require_auth)):
     rows = conn.execute(
         """
         SELECT d.id, d.name, d.source, d.sort_order, d.is_public, d.updated_at,
-               (SELECT COUNT(*) FROM questions q WHERE q.deck_id = d.id) AS question_count
-        FROM decks d WHERE d.owner_id=?
+               (SELECT COUNT(*) FROM questions q WHERE q.deck_id = d.id AND q.deleted_at IS NULL) AS question_count
+        FROM decks d WHERE d.owner_id=? AND d.deleted_at IS NULL
         ORDER BY d.sort_order ASC, d.updated_at DESC
         """,
         (current["id"],),
@@ -244,7 +244,7 @@ def save_deck_order(body: DeckOrderBody, current: dict = Depends(auth.require_au
     """保存题库自定义拖拽顺序：按传入 id 数组顺序写入 sort_order（越小越靠前）。"""
     conn = database.get_conn()
     valid = {r["id"] for r in conn.execute(
-        "SELECT id FROM decks WHERE owner_id=?", (current["id"],)
+        "SELECT id FROM decks WHERE owner_id=? AND deleted_at IS NULL", (current["id"],)
     ).fetchall()}
     for idx, deck_id in enumerate(body.order):
         if deck_id in valid:
@@ -256,13 +256,16 @@ def save_deck_order(body: DeckOrderBody, current: dict = Depends(auth.require_au
 
 @app.delete("/api/decks/{deck_id}", dependencies=[Depends(auth.require_auth)])
 def delete_deck(deck_id: int, current: dict = Depends(auth.require_auth)):
-    """删除整套题库：题目、选项、作答记录由外键级联删除，不可恢复。"""
+    """软删除整套题库：进入回收站，14 天内可恢复，超期或彻底删除才物理清除。"""
     conn = database.get_conn()
     deck = _owned_deck(conn, deck_id, current["id"])
     if not deck:
         conn.close()
         raise HTTPException(status_code=404, detail="题库不存在")
-    conn.execute("DELETE FROM decks WHERE id=?", (deck_id,))
+    conn.execute(
+        "UPDATE decks SET deleted_at=datetime('now','localtime') WHERE id=?",
+        (deck_id,),
+    )
     conn.commit()
     conn.close()
     return {"ok": True}
@@ -283,7 +286,7 @@ def rename_deck(deck_id: int, body: DeckRenameBody, current: dict = Depends(auth
         raise HTTPException(status_code=404, detail="题库不存在")
     # 同账号下排除自身后，不允许重名
     dup = conn.execute(
-        "SELECT id FROM decks WHERE owner_id=? AND name=? AND id<>?",
+        "SELECT id FROM decks WHERE owner_id=? AND name=? AND id<>? AND deleted_at IS NULL",
         (current["id"], name, deck_id),
     ).fetchone()
     if dup:
@@ -346,7 +349,7 @@ def list_questions(deck_id: int, mode: str = "order", current: dict = Depends(au
     sql = """
         SELECT q.*, r.times, r.correct_times, r.streak, r.last_result, r.is_wrong, r.is_favorite, r.is_chop
         FROM questions q LEFT JOIN records r ON r.question_id = q.id AND r.user_id = ?
-        WHERE q.deck_id = ?
+        WHERE q.deck_id = ? AND q.deleted_at IS NULL
     """
     params: list = [uid]
     if mode == "wrong":
@@ -411,13 +414,16 @@ def update_question(question_id: int, body: QuestionEditBody, current: dict = De
 
 @app.delete("/api/questions/{question_id}", dependencies=[Depends(auth.require_auth)])
 def delete_question(question_id: int, current: dict = Depends(auth.require_auth)):
-    """删除整道题（选项、作答记录由外键级联删除）。"""
+    """软删除单道题：进入回收站，14 天内可恢复，超期或彻底删除才物理清除。"""
     conn = database.get_conn()
     q = _owned_question(conn, question_id, current["id"])
     if not q:
         conn.close()
         raise HTTPException(status_code=404, detail="题目不存在")
-    conn.execute("DELETE FROM questions WHERE id=?", (question_id,))
+    conn.execute(
+        "UPDATE questions SET deleted_at=datetime('now','localtime') WHERE id=?",
+        (question_id,),
+    )
     conn.commit()
     conn.close()
     return {"ok": True}
@@ -449,7 +455,7 @@ def add_question(deck_id: int, body: QuestionEditBody, current: dict = Depends(a
         raise HTTPException(status_code=400, detail="判断题答案须为 对/错")
 
     order_row = conn.execute(
-        "SELECT COALESCE(MAX(order_no), 0) AS max_no FROM questions WHERE deck_id = ?",
+        "SELECT COALESCE(MAX(order_no), 0) AS max_no FROM questions WHERE deck_id = ? AND deleted_at IS NULL",
         (deck_id,),
     ).fetchone()
     order_no = order_row["max_no"]
@@ -522,7 +528,7 @@ def answer_sheet(deck_id: int, current: dict = Depends(auth.require_auth)):
         """
         SELECT q.id, r.last_result
         FROM questions q LEFT JOIN records r ON r.question_id = q.id AND r.user_id = ?
-        WHERE q.deck_id = ? ORDER BY q.order_no
+        WHERE q.deck_id = ? AND q.deleted_at IS NULL ORDER BY q.order_no
         """,
         (current["id"], deck_id),
     ).fetchall()
@@ -549,7 +555,7 @@ def deck_stats(deck_id: int, current: dict = Depends(auth.require_auth)):
             SUM(CASE WHEN r.is_favorite = 1 THEN 1 ELSE 0 END) AS fav,
             SUM(CASE WHEN r.is_chop = 1 THEN 1 ELSE 0 END) AS chop
         FROM questions q LEFT JOIN records r ON r.question_id = q.id AND r.user_id = ?
-        WHERE q.deck_id = ?
+        WHERE q.deck_id = ? AND q.deleted_at IS NULL
         """,
         (uid, deck_id),
     ).fetchone()
@@ -557,7 +563,7 @@ def deck_stats(deck_id: int, current: dict = Depends(auth.require_auth)):
         """
         SELECT q.type, COUNT(*) AS n
         FROM questions q JOIN records r ON r.question_id = q.id AND r.user_id = ?
-        WHERE q.deck_id = ? AND r.is_wrong = 1
+        WHERE q.deck_id = ? AND q.deleted_at IS NULL AND r.is_wrong = 1
         GROUP BY q.type
         """,
         (uid, deck_id),
@@ -578,6 +584,160 @@ def deck_stats(deck_id: int, current: dict = Depends(auth.require_auth)):
 def reset_deck(deck_id: int, user_id: int):
     """重置当前用户在本套题的作答记录（清对错/次数/错题标记，保留收藏）。"""
     return answer_service.reset_deck_records(deck_id, user_id)
+
+
+# ---------- 回收站（软删除：题库与单题，14 天内可恢复） ----------
+TRASH_DAYS = 14  # 回收站保留天数，超期自动物理清除
+
+
+def _trash_expired_clause() -> str:
+    """过期判定：deleted_at 早于当前时间减去保留天数。"""
+    return f"datetime('now','localtime','-{TRASH_DAYS} days')"
+
+
+def _purge_expired(conn, uid: int):
+    """物理清除当前用户超过保留期的回收站条目；题库删除级联其题目/记录。"""
+    conn.execute(
+        f"""
+        DELETE FROM decks WHERE owner_id=? AND deleted_at IS NOT NULL
+        AND deleted_at < {_trash_expired_clause()}
+        """,
+        (uid,),
+    )
+    conn.execute(
+        f"""
+        DELETE FROM questions WHERE deck_id IN (SELECT id FROM decks WHERE owner_id=?)
+        AND deleted_at IS NOT NULL
+        AND deleted_at < {_trash_expired_clause()}
+        """,
+        (uid,),
+    )
+
+
+def _owned_trash_deck(conn, deck_id: int, uid: int):
+    """归属本人且在回收站的题库；否则 None。"""
+    return conn.execute(
+        "SELECT * FROM decks WHERE id=? AND owner_id=? AND deleted_at IS NOT NULL",
+        (deck_id, uid),
+    ).fetchone()
+
+
+def _owned_trash_question(conn, question_id: int, uid: int):
+    """归属本人且在回收站的题目（带所属题库 id/名）；否则 None。"""
+    return conn.execute(
+        """
+        SELECT q.*, d.id AS d_id, d.name AS deck_name
+        FROM questions q JOIN decks d ON q.deck_id = d.id
+        WHERE q.id=? AND d.owner_id=? AND q.deleted_at IS NOT NULL
+        """,
+        (question_id, uid),
+    ).fetchone()
+
+
+@app.get("/api/trash", dependencies=[Depends(auth.require_auth)])
+def list_trash(current: dict = Depends(auth.require_auth)):
+    """回收站：已删除的整套题库 + 题库仍在但被删的单题；访问时先清理超期项。"""
+    conn = database.get_conn()
+    _purge_expired(conn, current["id"])
+    decks = conn.execute(
+        f"""
+        SELECT d.id, d.name, d.source, d.deleted_at,
+               CAST(MAX(0, ceil({TRASH_DAYS} - (julianday('now','localtime') - julianday(d.deleted_at)))) AS INTEGER) AS remaining_days,
+               (SELECT COUNT(*) FROM questions q WHERE q.deck_id=d.id AND q.deleted_at IS NULL) AS question_count
+        FROM decks d WHERE d.owner_id=? AND d.deleted_at IS NOT NULL
+        ORDER BY d.deleted_at DESC
+        """,
+        (current["id"],),
+    ).fetchall()
+    questions = conn.execute(
+        f"""
+        SELECT q.id, q.content, q.deck_id, d.name AS deck_name, q.deleted_at,
+               CAST(MAX(0, ceil({TRASH_DAYS} - (julianday('now','localtime') - julianday(q.deleted_at)))) AS INTEGER) AS remaining_days
+        FROM questions q JOIN decks d ON q.deck_id=d.id
+        WHERE d.owner_id=? AND q.deleted_at IS NOT NULL AND d.deleted_at IS NULL
+        ORDER BY q.deleted_at DESC
+        """,
+        (current["id"],),
+    ).fetchall()
+    conn.close()
+    return {"decks": [dict(r) for r in decks], "questions": [dict(r) for r in questions]}
+
+
+@app.post("/api/trash/decks/{deck_id}/restore", dependencies=[Depends(auth.require_auth)])
+def restore_trash_deck(deck_id: int, current: dict = Depends(auth.require_auth)):
+    """恢复回收站中的整套题库（其题目与记录一并回到原题库）。"""
+    conn = database.get_conn()
+    deck = _owned_trash_deck(conn, deck_id, current["id"])
+    if not deck:
+        conn.close()
+        raise HTTPException(status_code=404, detail="题库不存在")
+    conn.execute("UPDATE decks SET deleted_at=NULL WHERE id=?", (deck_id,))
+    conn.commit()
+    conn.close()
+    return {"ok": True}
+
+
+@app.post("/api/trash/questions/{question_id}/restore", dependencies=[Depends(auth.require_auth)])
+def restore_trash_question(question_id: int, current: dict = Depends(auth.require_auth)):
+    """恢复回收站中的单题；若其所属题库也在回收站，连同题库一起恢复。"""
+    conn = database.get_conn()
+    q = _owned_trash_question(conn, question_id, current["id"])
+    if not q:
+        conn.close()
+        raise HTTPException(status_code=404, detail="题目不存在")
+    conn.execute("UPDATE decks SET deleted_at=NULL WHERE id=?", (q["d_id"],))
+    conn.execute("UPDATE questions SET deleted_at=NULL WHERE id=?", (question_id,))
+    conn.commit()
+    conn.close()
+    return {"ok": True}
+
+
+@app.delete("/api/trash/decks/{deck_id}", dependencies=[Depends(auth.require_auth)])
+def destroy_trash_deck(deck_id: int, current: dict = Depends(auth.require_auth)):
+    """彻底删除回收站中的整套题库：物理删除，级联题目/选项/记录，不可再找回。"""
+    conn = database.get_conn()
+    deck = _owned_trash_deck(conn, deck_id, current["id"])
+    if not deck:
+        conn.close()
+        raise HTTPException(status_code=404, detail="题库不存在")
+    conn.execute("DELETE FROM decks WHERE id=?", (deck_id,))
+    conn.commit()
+    conn.close()
+    return {"ok": True}
+
+
+@app.delete("/api/trash/questions/{question_id}", dependencies=[Depends(auth.require_auth)])
+def destroy_trash_question(question_id: int, current: dict = Depends(auth.require_auth)):
+    """彻底删除回收站中的单题：物理删除，级联选项/记录，不可再找回。"""
+    conn = database.get_conn()
+    q = _owned_trash_question(conn, question_id, current["id"])
+    if not q:
+        conn.close()
+        raise HTTPException(status_code=404, detail="题目不存在")
+    conn.execute("DELETE FROM questions WHERE id=?", (question_id,))
+    conn.commit()
+    conn.close()
+    return {"ok": True}
+
+
+@app.post("/api/trash/empty", dependencies=[Depends(auth.require_auth)])
+def empty_trash(current: dict = Depends(auth.require_auth)):
+    """清空当前用户回收站：物理删除全部已删题库与单题，不可再找回。"""
+    conn = database.get_conn()
+    conn.execute(
+        """
+        DELETE FROM questions WHERE deck_id IN (SELECT id FROM decks WHERE owner_id=?)
+        AND deleted_at IS NOT NULL
+        """,
+        (current["id"],),
+    )
+    conn.execute(
+        "DELETE FROM decks WHERE owner_id=? AND deleted_at IS NOT NULL",
+        (current["id"],),
+    )
+    conn.commit()
+    conn.close()
+    return {"ok": True}
 
 
 # 题库练习设置：按题库独立保存；键白名单与缺省值
@@ -928,7 +1088,7 @@ def _user_stats(conn, uid: int) -> dict:
           SUM(CASE WHEN r.is_favorite=1 THEN 1 ELSE 0 END) AS fav_count
         FROM questions q JOIN decks d ON q.deck_id=d.id
         LEFT JOIN records r ON r.question_id=q.id AND r.user_id=?
-        WHERE d.owner_id=?
+        WHERE d.owner_id=? AND d.deleted_at IS NULL AND q.deleted_at IS NULL
         """,
         (uid, uid),
     ).fetchone()
@@ -958,8 +1118,8 @@ def _public_decks(conn, uid: int) -> list:
     rows = conn.execute(
         """
         SELECT d.id, d.name, d.source, d.updated_at,
-               (SELECT COUNT(*) FROM questions q WHERE q.deck_id=d.id) AS question_count
-        FROM decks d WHERE d.owner_id=? AND d.is_public=1
+               (SELECT COUNT(*) FROM questions q WHERE q.deck_id=d.id AND q.deleted_at IS NULL) AS question_count
+        FROM decks d WHERE d.owner_id=? AND d.is_public=1 AND d.deleted_at IS NULL
         ORDER BY d.sort_order ASC, d.updated_at DESC
         """,
         (uid,),
@@ -972,8 +1132,8 @@ def _public_deck_summary(conn, uid: int) -> dict:
     row = conn.execute(
         """
         SELECT COUNT(*) AS deck_count,
-               COALESCE(SUM((SELECT COUNT(*) FROM questions q WHERE q.deck_id=d.id)), 0) AS question_count
-        FROM decks d WHERE d.owner_id=? AND d.is_public=1
+               COALESCE(SUM((SELECT COUNT(*) FROM questions q WHERE q.deck_id=d.id AND q.deleted_at IS NULL)), 0) AS question_count
+        FROM decks d WHERE d.owner_id=? AND d.is_public=1 AND d.deleted_at IS NULL
         """,
         (uid,),
     ).fetchone()

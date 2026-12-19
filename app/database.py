@@ -53,6 +53,7 @@ def init_db() -> None:
             source     TEXT,                        -- 来源文件名
             sort_order INTEGER DEFAULT 0,           -- 自定义排序序号，越小越靠前
             is_public  INTEGER NOT NULL DEFAULT 0,  -- 是否对好友公开 0 私密 / 1 公开
+            deleted_at TEXT,                        -- 回收站软删除时间戳，NULL 表示正常
             created_at TEXT DEFAULT (datetime('now','localtime')),
             updated_at TEXT DEFAULT (datetime('now','localtime'))
         )
@@ -71,6 +72,7 @@ def init_db() -> None:
             analysis   TEXT,                        -- 解析（预留）
             note       TEXT DEFAULT '',             -- 个人笔记
             order_no   INTEGER DEFAULT 0,           -- 在题库内的题号顺序
+            deleted_at TEXT,                        -- 回收站软删除时间戳，NULL 表示正常
             created_at TEXT DEFAULT (datetime('now','localtime'))
         )
         """
@@ -248,6 +250,13 @@ def init_db() -> None:
         cur.execute("ALTER TABLE decks ADD COLUMN owner_id INTEGER")
     if "is_public" not in deck_cols:
         cur.execute("ALTER TABLE decks ADD COLUMN is_public INTEGER NOT NULL DEFAULT 0")
+    if "deleted_at" not in deck_cols:
+        cur.execute("ALTER TABLE decks ADD COLUMN deleted_at TEXT")
+
+    # ---- 旧库兼容迁移：questions 表补回收站软删除时间戳列 ----
+    q_cols = {row["name"] for row in cur.execute("PRAGMA table_info(questions)").fetchall()}
+    if "deleted_at" not in q_cols:
+        cur.execute("ALTER TABLE questions ADD COLUMN deleted_at TEXT")
 
     # ---- 旧库兼容迁移：老库 settings 表没有 owner_id 列时，重建为按账号结构并迁移旧值 ----
     setting_cols = {row["name"] for row in cur.execute("PRAGMA table_info(settings)").fetchall()}
