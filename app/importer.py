@@ -44,7 +44,7 @@ def _review(raw: dict) -> dict:
         "issue": "",
         "ai_fixed": 0,
     }
-    if not llm_service.enabled():
+    if not llm_service.review_enabled():
         return base
     try:
         reviewed = llm_service.review_question(raw)
