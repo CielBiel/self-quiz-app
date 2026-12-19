@@ -437,7 +437,7 @@
   <div class="view" id="view-friends">
     <div class="topbar" style="background:var(--card);color:var(--text);">
       <div class="row">
-        <div class="back" onclick="goProfile()">‹</div>
+        <div class="back" onclick="goParent()">‹</div>
         <div style="font-size:17px;font-weight:600;">我的好友</div>
       </div>
     </div>
@@ -459,7 +459,7 @@
   <div class="view" id="view-user-profile">
     <div class="topbar" style="background:var(--card);color:var(--text);">
       <div class="row">
-        <div class="back" onclick="goBackToFriends()">‹</div>
+        <div class="back" onclick="goParent()">‹</div>
         <div style="font-size:17px;font-weight:600;">用户主页</div>
       </div>
     </div>
@@ -484,7 +484,7 @@
   <div class="view" id="view-deck">
     <div class="topbar" style="background:var(--card);color:var(--text);">
       <div class="row">
-        <div class="back" onclick="goHome()">‹</div>
+        <div class="back" onclick="goParent()">‹</div>
         <div style="font-size:17px;font-weight:600;flex:1;" id="deck-title">题库</div>
         <button class="deck-setting-btn" id="deck-setting-btn" onclick="openDeckSettings()" title="练习设置" aria-label="练习设置">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="20" height="20"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
@@ -514,7 +514,7 @@
   <div class="view" id="view-quiz">
     <div class="topbar" style="background:var(--card);color:var(--text);padding:14px 16px;">
       <div class="row">
-        <div class="back" onclick="goDeck()">‹</div>
+        <div class="back" onclick="goParent()">‹</div>
         <div class="quiz-tabs" style="padding:0;">
           <div class="tab on" data-vm="answer" onclick="switchTab('answer')">答题</div><div class="tab" data-vm="review" onclick="switchTab('review')">背题</div>
         </div>
@@ -580,7 +580,7 @@
   <div class="view" id="view-sheet">
     <div class="topbar" style="background:var(--card);color:var(--text);">
       <div class="row">
-        <div class="back" onclick="goQuiz()">‹</div>
+        <div class="back" onclick="goParent()">‹</div>
         <div style="font-size:17px;font-weight:600;">练习成绩</div>
       </div>
     </div>
@@ -600,7 +600,7 @@
   <div class="view" id="view-wrong">
     <div class="topbar" style="background:var(--card);color:var(--text);">
       <div class="row">
-        <div class="back" onclick="goDeck()">‹</div>
+        <div class="back" onclick="goParent()">‹</div>
         <div style="font-size:17px;font-weight:600;">错题本</div>
       </div>
     </div>
@@ -619,7 +619,7 @@
   <div class="view" id="view-chop">
     <div class="topbar" style="background:var(--card);color:var(--text);">
       <div class="row">
-        <div class="back" onclick="goDeck()">‹</div>
+        <div class="back" onclick="goParent()">‹</div>
         <div style="font-size:17px;font-weight:600;">我的斩题</div>
       </div>
     </div>
@@ -644,7 +644,7 @@
   <div class="view" id="view-category">
     <div class="topbar" style="background:var(--card);color:var(--text);">
       <div class="row">
-        <div class="back" onclick="goDeck()">‹</div>
+        <div class="back" onclick="goParent()">‹</div>
         <div style="font-size:17px;font-weight:600;">专项练习</div>
       </div>
     </div>
@@ -670,7 +670,7 @@
   <div class="view" id="view-edit">
     <div class="topbar" style="background:var(--card);color:var(--text);">
       <div class="row">
-        <div class="back" onclick="goQuiz()">‹</div>
+        <div class="back" onclick="goParent()">‹</div>
         <div style="font-size:17px;font-weight:600;">编辑题目</div>
         <div style="flex:1;"></div>
         <div class="back" onclick="deleteCurrent()" title="删除本题">🗑</div>
@@ -713,7 +713,7 @@
   <div class="view" id="view-profile">
     <div class="topbar" style="background:var(--card);color:var(--text);">
       <div class="row">
-        <div class="back" onclick="goHome()">‹</div>
+        <div class="back" onclick="goParent()">‹</div>
         <div style="font-size:17px;font-weight:600;">我的</div>
       </div>
     </div>
@@ -770,7 +770,7 @@
   <div class="view" id="view-settings">
     <div class="topbar" style="background:var(--card);color:var(--text);">
       <div class="row">
-        <div class="back" onclick="goProfile()">‹</div>
+        <div class="back" onclick="goParent()">‹</div>
         <div style="font-size:17px;font-weight:600;">设置</div>
       </div>
     </div>
@@ -807,7 +807,7 @@
   <div class="view" id="view-admin">
     <div class="topbar" style="background:var(--card);color:var(--text);">
       <div class="row">
-        <div class="back" onclick="goProfile()">‹</div>
+        <div class="back" onclick="goParent()">‹</div>
         <div style="font-size:17px;font-weight:600;">账号管理</div>
       </div>
     </div>
@@ -830,7 +830,7 @@
   <div class="view" id="view-import">
     <div class="topbar" style="background:var(--card);color:var(--text);">
       <div class="row">
-        <div class="back" onclick="goHome()">‹</div>
+        <div class="back" onclick="goParent()">‹</div>
         <div style="font-size:17px;font-weight:600;">上传题库</div>
       </div>
     </div>
@@ -861,7 +861,7 @@
   <div class="view" id="view-new-deck">
     <div class="topbar" style="background:var(--card);color:var(--text);">
       <div class="row">
-        <div class="back" onclick="goHome()">‹</div>
+        <div class="back" onclick="goParent()">‹</div>
         <div style="font-size:17px;font-weight:600;">新建题库</div>
       </div>
     </div>
@@ -881,7 +881,7 @@
   <div class="view" id="view-add-question">
     <div class="topbar" style="background:var(--card);color:var(--text);">
       <div class="row">
-        <div class="back" onclick="backFromAddQuestion()">‹</div>
+        <div class="back" onclick="goParent()">‹</div>
         <div style="font-size:17px;font-weight:600;">录入题目</div>
       </div>
     </div>
@@ -916,7 +916,7 @@
   <div class="view" id="view-exam-setup">
     <div class="topbar">
       <div class="row">
-        <div class="back" onclick="goDeck()">‹</div>
+        <div class="back" onclick="goParent()">‹</div>
         <div style="font-size:17px;font-weight:600;">模拟考试</div>
       </div>
     </div>
@@ -983,7 +983,7 @@
   <div class="view" id="view-exam-sheet">
     <div class="topbar" style="background:var(--card);color:var(--text);">
       <div class="row">
-        <div class="back" onclick="renderExamQuestion()">‹</div>
+        <div class="back" onclick="goParent()">‹</div>
         <div style="font-size:17px;font-weight:600;">答题卡</div>
       </div>
     </div>
@@ -1107,6 +1107,7 @@ const state = {
   guardArmed: false,    // 首页双击退出：是否处于“再按一次退出”的待确认状态
   guardTime: 0,         // 第一次返回的时间戳，用于 3 秒窗口判断超时复位
   guardToastTimer: null, // 提示浮层自动隐藏定时器
+  navStack: ["view-home"], // 内部逐级导航栈：与浏览器历史对齐，栈顶为当前视图
   privacy: {},          // 隐私公开开关 {key: "1"/"0"}，缺省视为关闭
   otherId: null,        // 当前正在查看的他人主页 id
 };
@@ -1185,6 +1186,9 @@ async function api(path, options = {}) {
 /* ================= 逐级返回导航 ================= */
 /* 各视图的上一级视图：系统返回时逐级回退；未列出的视图不参与逐级导航 */
 const NAV_PARENT = {
+  "view-decks": "view-home",
+  "view-exams": "view-home",
+  "view-friends": "view-home",
   "view-deck": "view-decks",
   "view-quiz": "view-deck",
   "view-sheet": "view-quiz",
@@ -1214,16 +1218,34 @@ function currentView() {
   return el ? el.id : "";
 }
 
-function go(id) {
-  const was = currentView();
+/* 仅切换激活视图并同步底部导航，不改动历史栈 */
+function showView(id) {
   document.querySelectorAll(".view").forEach(v => v.classList.remove("active"));
   document.getElementById(id).classList.add("active");
   window.scrollTo(0, 0);
-  // 手动切换视图后复位“再按一次”待确认状态
-  state.guardArmed = false;
   syncBottomNav();
-  // 从父级前进到子级时压一条历史，供系统返回逐级回退；同级/内部跳转不压栈
-  if (NAV_PARENT[id] === was) history.pushState({ nav: id }, "");
+}
+
+function go(id) {
+  const was = currentView();
+  showView(id);
+  state.guardArmed = false;
+
+  // 主标签页：栈底首页、栈顶当前标签；同级切换替换历史，不压可逐级回退的栈
+  if (MAIN_TABS.includes(id)) {
+    state.navStack = id === "view-home" ? ["view-home"] : ["view-home", id];
+    history.replaceState({ nav: id }, "");
+    return;
+  }
+  // 子级前进：仅当从直接父级进入才压一条历史，供系统返回逐级回退
+  if (NAV_PARENT[id] === was) {
+    state.navStack.push(id);
+    history.pushState({ nav: id }, "");
+  } else {
+    // 兜底直达：对齐为单链，避免历史栈错位导致一次返回跳多层
+    state.navStack = [id];
+    history.replaceState({ nav: id }, "");
+  }
 }
 
 /* 同步底部导航：主标签页显示并高亮，子页面隐藏 */
@@ -1255,41 +1277,31 @@ function showGuardToast(msg) {
   state.guardToastTimer = setTimeout(() => t.classList.remove("show"), 1800);
 }
 
-/* 逐级返回：回上一级视图；退出考试答题页时清理计时器 */
+/* 逐级返回：弹一级内部栈回到上一级视图；退出考试答题页时清理计时器 */
 function goParent() {
   const cur = currentView();
   if (cur === "view-exam-quiz" && exam.timerId) {
     clearInterval(exam.timerId);
     exam.timerId = null;
   }
-  const parent = NAV_PARENT[cur];
-  if (parent) go(parent);
+  if (state.navStack.length > 1) state.navStack.pop();
+  const parent = state.navStack[state.navStack.length - 1] || NAV_PARENT[cur];
+  if (parent) showView(parent);
 }
 
-/* 监听系统/浏览器返回：中间层级一次直接回上一级（不提示），仅首页 3 秒双击退出 */
+/* 监听系统/浏览器返回：栈内逐级回退；根页面（首页）放行离开站点，不弹提示 */
 function onNavPopState() {
   const cur = currentView();
   // 登录页等未纳入层级的视图：不干预历史
-  if (cur !== "view-home" && !NAV_PARENT[cur]) return;
+  if (cur !== "view-home" && !NAV_PARENT[cur] && !MAIN_TABS.includes(cur)) return;
 
-  // 中间层级：直接回上一级，不弹提示；补位一条当前层级历史，保证逐级链不断
-  if (cur !== "view-home") {
-    goParent();
-    history.pushState({ nav: NAV_PARENT[cur] }, "");
+  // 栈内还有上一级：弹一级渲染，不再补位压栈，避免历史冗余跳层
+  if (state.navStack.length > 1) {
+    state.navStack.pop();
+    showView(state.navStack[state.navStack.length - 1]);
     return;
   }
-
-  // 最外层首页：双击退出，3 秒窗口内第二次返回直接退出，超时复位为第一次
-  const now = Date.now();
-  if (!state.guardArmed || now - state.guardTime > 3000) {
-    state.guardArmed = true;
-    state.guardTime = now;
-    history.pushState({ nav: "view-home" }, "");
-    showGuardToast("再按一次退出");
-  } else {
-    state.guardArmed = false;
-    // 不补位，交给浏览器后退离开站点
-  }
+  // 根页面：不占位、不提示，交给浏览器后退离开站点
 }
 window.addEventListener("popstate", onNavPopState);
 
@@ -1404,8 +1416,6 @@ function hideEditBar() {
 
 async function goHome() {
   go("view-home");
-  // 首页作为栈底补一条占位历史，保证第一次系统返回能被拦截停留，而不是直接离开站点
-  if (history.length === 1) history.pushState({ nav: "view-home" }, "");
 }
 
 // 进入「题库」标签页：拉取并渲染我的全部题库
