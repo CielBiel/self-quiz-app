@@ -894,7 +894,7 @@ def reject_profile_request(req_id: int, admin: dict = Depends(require_admin)):
 
 
 # ---------- 好友关系与公开主页 ----------
-PRIVACY_KEYS = ("show_deck_count", "show_progress", "show_last_active", "show_wrong_fav")
+PRIVACY_KEYS = ("show_progress", "show_last_active", "show_wrong_fav")
 
 
 def _friend_id(conn, me: int, other: int):
@@ -917,12 +917,10 @@ def _privacy(conn, uid: int) -> dict:
 
 
 def _user_stats(conn, uid: int) -> dict:
-    """汇总某用户题库数、题量、做题量、正确率、最近活跃、错题与收藏数。"""
+    """汇总某用户做题量、正确率、最近活跃、错题与收藏数。"""
     row = conn.execute(
         """
         SELECT
-          (SELECT COUNT(*) FROM decks WHERE owner_id=?) AS deck_count,
-          (SELECT COUNT(*) FROM questions q JOIN decks d ON q.deck_id=d.id WHERE d.owner_id=?) AS question_count,
           COALESCE(SUM(r.times),0) AS answered,
           ROUND(100.0*COALESCE(SUM(r.correct_times),0)/NULLIF(SUM(r.times),0),1) AS correct_rate,
           MAX(r.updated_at) AS last_active,
@@ -932,11 +930,9 @@ def _user_stats(conn, uid: int) -> dict:
         LEFT JOIN records r ON r.question_id=q.id AND r.user_id=?
         WHERE d.owner_id=?
         """,
-        (uid, uid, uid, uid),
+        (uid, uid),
     ).fetchone()
     return {
-        "deck_count": row["deck_count"] or 0,
-        "question_count": row["question_count"] or 0,
         "answered": row["answered"] or 0,
         "correct_rate": row["correct_rate"],
         "last_active": row["last_active"],
@@ -946,11 +942,9 @@ def _user_stats(conn, uid: int) -> dict:
 
 
 def _stats_view(conn, uid: int, privacy: dict) -> dict:
-    """按隐私开关组装对外可见的统计；关闭的项返回 None。"""
+    """按隐私开关组装对外可见的做题统计；关闭的项返回 None。题库套数/题量以公开题库为准，不在此受控。"""
     s = _user_stats(conn, uid)
     return {
-        "deck_count": s["deck_count"] if privacy["show_deck_count"] else None,
-        "question_count": s["question_count"] if privacy["show_deck_count"] else None,
         "answered": s["answered"] if privacy["show_progress"] else None,
         "correct_rate": s["correct_rate"] if privacy["show_progress"] else None,
         "last_active": s["last_active"] if privacy["show_last_active"] else None,
@@ -1147,6 +1141,7 @@ def user_profile(uid: int, current: dict = Depends(auth.require_auth)):
         "nickname": u["nickname"],
         "avatar": u["avatar"],
         "is_friend": is_friend,
+        "public_decks": _public_deck_summary(conn, uid),
         "decks": _public_decks(conn, uid),
         "stats": _stats_view(conn, uid, privacy),
         "privacy": privacy,

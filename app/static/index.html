@@ -783,7 +783,6 @@
       <div class="set-row">
         <div><div>公开范围（对好友展示）</div><div class="sub">关闭的项目不会出现在你的主页</div></div>
       </div>
-      <div class="set-row">展示题库数量与题量<div class="switch" id="sw-priv-deck" onclick="togglePrivacy('show_deck_count')"></div></div>
       <div class="set-row">展示已做题数与正确率<div class="switch" id="sw-priv-progress" onclick="togglePrivacy('show_progress')"></div></div>
       <div class="set-row">展示最近学习时间<div class="switch" id="sw-priv-active" onclick="togglePrivacy('show_last_active')"></div></div>
       <div class="set-row">展示错题 / 收藏数量<div class="switch" id="sw-priv-wf" onclick="togglePrivacy('show_wrong_fav')"></div></div>
@@ -2565,7 +2564,6 @@ function syncSettingUI() {
   document.querySelectorAll("#seg-fs span").forEach(el =>
     el.classList.toggle("on", el.dataset.fs === state.fontSize));
   const privMap = {
-    show_deck_count: "sw-priv-deck",
     show_progress: "sw-priv-progress",
     show_last_active: "sw-priv-active",
     show_wrong_fav: "sw-priv-wf",
@@ -2591,7 +2589,6 @@ function syncDeckSettingUI() {
 // 切换隐私公开开关并落库
 function togglePrivacy(key) {
   const privMap = {
-    show_deck_count: "sw-priv-deck",
     show_progress: "sw-priv-progress",
     show_last_active: "sw-priv-active",
     show_wrong_fav: "sw-priv-wf",
@@ -2613,7 +2610,6 @@ async function loadSettings() {
     state.fontSize = ["sm", "md", "lg"].includes(s.font_size) ? s.font_size : "md";
     // 隐私公开开关：缺省/非 "1" 视为关闭
     state.privacy = {
-      show_deck_count: s.show_deck_count === "1",
       show_progress: s.show_progress === "1",
       show_last_active: s.show_last_active === "1",
       show_wrong_fav: s.show_wrong_fav === "1",
@@ -2753,11 +2749,14 @@ async function goFriends() {
   await Promise.all([loadFriends(), loadFriendRequests()]);
 }
 
-// 渲染统计摘要（None 表示对方关闭了该项，不展示）
-function friendSummary(f) {
-  const pd = f.public_decks || {};
+// 公开题库摘要：列表卡片与他人主页头部复用同一口径（不受做题统计隐私开关约束）
+function deckSummaryText(pd) {
+  pd = pd || {};
   if (pd.deck_count) return `公开 ${pd.deck_count} 套题库 · 共 ${pd.question_count} 题`;
-  return "对方暂未公开学习信息";
+  return "对方暂未公开题库";
+}
+function friendSummary(f) {
+  return deckSummaryText(f.public_decks);
 }
 
 // 拉取并渲染好友列表
@@ -2854,7 +2853,10 @@ async function openUserProfile(uid) {
       ? `<img src="${avatarUrl(p.avatar)}" alt="头像">` : "👤";
     document.getElementById("up-name").textContent = p.nickname || p.username;
     const upSub = document.getElementById("up-sub");
-    if (upSub) upSub.style.display = "none";
+    if (upSub) {
+      upSub.textContent = deckSummaryText(p.public_decks);
+      upSub.style.display = "";
+    }
     // 主页操作按钮：已是好友可解除，否则发起申请
     const act = document.getElementById("up-friend-action");
     act.innerHTML = p.is_friend
@@ -2866,13 +2868,11 @@ async function openUserProfile(uid) {
   } catch (e) { alert("打开主页失败：" + e.message); }
 }
 
-// 主页统计网格：关闭项不展示对应卡片
+// 主页统计网格：仅做题类信息（正确率 / 最近学习 / 错题收藏），按隐私开关展示；题库套数题量见头部摘要
 function renderUpStats(stats) {
   const grid = document.getElementById("up-stats");
+  stats = stats || {};
   const cards = [];
-  if (stats.deck_count != null || stats.question_count != null) {
-    cards.push(`<div class="sg"><div class="num">${stats.deck_count ?? "—"}</div><div class="lab">题库（共 ${stats.question_count ?? 0} 题）</div></div>`);
-  }
   if (stats.answered != null || stats.correct_rate != null) {
     cards.push(`<div class="sg"><div class="num">${stats.correct_rate ?? "—"}${stats.correct_rate != null ? "%" : ""}</div><div class="lab">正确率（已做 ${stats.answered ?? 0}）</div></div>`);
   }
@@ -2882,7 +2882,7 @@ function renderUpStats(stats) {
   if (stats.wrong_count != null || stats.fav_count != null) {
     cards.push(`<div class="sg"><div class="num">${stats.wrong_count ?? 0} / ${stats.fav_count ?? 0}</div><div class="lab">错题 / 收藏</div></div>`);
   }
-  grid.innerHTML = cards.length ? cards.join("") : `<div class="muted" style="padding:0 16px;">对方暂未公开学习信息</div>`;
+  grid.innerHTML = cards.length ? cards.join("") : `<div class="muted" style="padding:0 16px;">未公开做题统计</div>`;
 }
 
 // 主页公开题库列表
