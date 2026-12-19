@@ -151,6 +151,7 @@
   .type-row .tr-label{font-size:15px;}
   .type-row .tr-count{font-size:14px;color:var(--sub);}
   .type-row.disabled{opacity:.4;pointer-events:none;}
+  .cat-title{font-size:14px;font-weight:600;margin:14px 4px 8px;color:var(--text);}
 
   /* ===== 答题页 ===== */
   .quiz-tabs{display:flex;gap:8px;padding:14px 16px 0;}
@@ -492,6 +493,7 @@
       <div class="feat">
         <div class="f big" onclick="startPractice('order')"><div class="fic">📋</div><div class="fn">顺序练习</div></div>
         <div class="f" onclick="startPractice('random')"><div class="fic">🎯</div><div class="fn">随机练习</div></div>
+        <div class="f" onclick="openCategoryHub()"><div class="fic">🗂️</div><div class="fn">专项练习</div></div>
         <div class="f" onclick="openWrongHub()"><div class="fic">❌</div><div class="fn">易错题</div><div class="badge hide" id="badge-wrong">0</div></div>
         <div class="f" onclick="startPractice('favorite')"><div class="fic">⭐</div><div class="fn">收藏题</div><div class="badge hide" id="badge-fav">0</div></div>
         <div class="f big blue" id="f-exam" onclick="openExamSetup()"><div class="fic">✅</div><div class="fn">模拟考试</div></div>
@@ -602,6 +604,32 @@
     </div>
     <div class="section">
       <div class="card" id="wrong-type-list"></div>
+    </div>
+  </div>
+
+  <!-- ===== 专项练习（按题型 / 判断方向分组） ===== -->
+  <div class="view" id="view-category">
+    <div class="topbar" style="background:var(--card);color:var(--text);">
+      <div class="row">
+        <div class="back" onclick="goDeck()">‹</div>
+        <div style="font-size:17px;font-weight:600;">专项练习</div>
+      </div>
+    </div>
+    <div class="section">
+      <div class="card">
+        <div class="seg" id="category-mode-seg">
+          <span class="on" data-mode="order" onclick="setCategoryMode('order')">顺序练习</span>
+          <span data-mode="random" onclick="setCategoryMode('random')">随机练习</span>
+        </div>
+      </div>
+    </div>
+    <div class="cat-title">题型练习</div>
+    <div class="section" style="padding-top:0;">
+      <div class="card" id="category-type-list"></div>
+    </div>
+    <div class="cat-title">判断题分对错</div>
+    <div class="section" style="padding-top:0;">
+      <div class="card" id="category-judge-list"></div>
     </div>
   </div>
 
@@ -1037,7 +1065,9 @@ const state = {
   soundOn: false,      // 答题音效：答对/答错提示音，默认关闭
   theme: "day",        // 主题：day 日间 / night 夜间 / eyebrow 护眼
   fontSize: "md",      // 字号：sm 小号 / md 标准 / lg 大号
-  qtype: null,     // 当前练习限定的题型（错题分组进入时使用）
+  qtype: null,     // 当前练习限定的题型（错题分组 / 专项练习进入时使用）
+  answerDir: null, // 判断题专项方向：right 答案为对 / wrong 答案为错 / null 不限
+  categoryMode: "order", // 专项练习顶部选择的练习模式：order 顺序 / random 随机
   stats: null,     // 错题/收藏数量统计
   sessionResults: {},  // 本轮作答覆盖层：{题目id: 'correct'|'wrong'}，仅用于答题卡本轮上色，不写后端
   answers: {},         // 本轮每题作答记录：{题目id: {answer, correct, times, accuracy, streak, is_wrong}}，用于切题回来恢复结果并锁定
@@ -1060,7 +1090,7 @@ const progressKey = (deckId) => `quiz_progress_${deckId}`;
 function saveProgress() {
   if (!state.deckId || !state.questions || !state.questions.length) return;
   const data = {
-    mode: state.mode, qtype: state.qtype,
+    mode: state.mode, qtype: state.qtype, answerDir: state.answerDir,
     order: state.questions.map(q => q.id),
     idx: state.idx,
     correctCount: state.correctCount, wrongCount: state.wrongCount,
@@ -1127,6 +1157,7 @@ const NAV_PARENT = {
   "view-sheet": "view-quiz",
   "view-edit": "view-quiz",
   "view-wrong": "view-deck",
+  "view-category": "view-deck",
   "view-profile": "view-home",
   "view-settings": "view-profile",
   "view-user-profile": "view-friends",
@@ -1575,7 +1606,7 @@ function refreshResumeBox() {
 /* 继续上次进度进入练习 */
 function resumePractice() {
   const p = loadProgress(state.deckId);
-  if (p) startPractice(p.mode, p.qtype, true);
+  if (p) startPractice(p.mode, p.qtype, p.answerDir || null, true);
   else startPractice("order");
 }
 
@@ -1583,7 +1614,7 @@ function resumePractice() {
 function restartFromResume() {
   const p = loadProgress(state.deckId);
   clearProgress(state.deckId);
-  startPractice(p ? p.mode : "order", p ? p.qtype : null, false);
+  startPractice(p ? p.mode : "order", p ? p.qtype : null, p ? (p.answerDir || null) : null, false);
 }
 
 /* 拉取错题/收藏数量，回填宫格角标 */
@@ -1631,6 +1662,63 @@ async function openWrongHub() {
 /* 进入某一题型的错题练习 */
 function enterWrongGroup(type) { startPractice("wrong", type); }
 
+/* 专项练习题型分组：沿用现有 6 类 */
+const CATEGORY_GROUPS = [
+  { key: "single", label: "单选题" },
+  { key: "multi",  label: "多选题" },
+  { key: "judge",  label: "判断题" },
+  { key: "blank",  label: "填空题" },
+  { key: "calc",   label: "计算题" },
+  { key: "essay",  label: "问答题" },
+];
+/* 判断题按标准答案方向分组：right 答案为“对/正确” / wrong 答案为“错/错误” */
+const CATEGORY_JUDGE_DIRS = [
+  { dir: "right", label: "判断（正确）" },
+  { dir: "wrong", label: "判断（错误）" },
+];
+
+/* 进入专项练习页：拉取当前题库全量题目，按题型 / 判断方向统计题量 */
+async function openCategoryHub() {
+  state.categoryMode = state.categoryMode || "order";
+  syncCategoryModeSeg();
+  const list = await api(`/api/decks/${state.deckId}/questions?mode=order`);
+  const byType = { single: 0, multi: 0, judge: 0, blank: 0, calc: 0, essay: 0 };
+  let judgeRight = 0, judgeWrong = 0;
+  list.forEach(q => {
+    if (byType[q.type] != null) byType[q.type]++;
+    if (q.type === "judge") {
+      if (q.answer === "对") judgeRight++;
+      else if (q.answer === "错") judgeWrong++;
+    }
+  });
+  document.getElementById("category-type-list").innerHTML = CATEGORY_GROUPS.map(g => {
+    const n = byType[g.key] || 0;
+    return `<div class="type-row ${n === 0 ? "disabled" : ""}" onclick="enterCategory('${g.key}')">
+      <div class="tr-label">${g.label}</div><div class="tr-count">${n} 道 ›</div></div>`;
+  }).join("");
+  document.getElementById("category-judge-list").innerHTML = CATEGORY_JUDGE_DIRS.map(g => {
+    const n = g.dir === "right" ? judgeRight : judgeWrong;
+    return `<div class="type-row ${n === 0 ? "disabled" : ""}" onclick="enterCategory('judge','${g.dir}')">
+      <div class="tr-label">${g.label}</div><div class="tr-count">${n} 道 ›</div></div>`;
+  }).join("");
+  go("view-category");
+}
+
+/* 切换专项练习顶部的顺序 / 随机模式，并同步高亮 */
+function setCategoryMode(mode) {
+  state.categoryMode = mode === "random" ? "random" : "order";
+  syncCategoryModeSeg();
+}
+function syncCategoryModeSeg() {
+  document.querySelectorAll("#category-mode-seg span").forEach(el =>
+    el.classList.toggle("on", el.dataset.mode === state.categoryMode));
+}
+
+/* 进入某题型 / 判断方向的专项练习 */
+function enterCategory(qtype, answerDir = null) {
+  startPractice(state.categoryMode, qtype, answerDir);
+}
+
 /* 数组洗牌（Fisher-Yates） */
 function shuffle(arr) {
   for (let i = arr.length - 1; i > 0; i--) {
@@ -1650,20 +1738,24 @@ function defaultRecord() {
 }
 
 /* ================= 开始练习 ================= */
-async function startPractice(mode, qtype, resume = false) {
+async function startPractice(mode, qtype, answerDir = null, resume = false) {
   state.mode = mode;
   state.qtype = qtype || null;
+  state.answerDir = answerDir || null;
   let list = await api(`/api/decks/${state.deckId}/questions?mode=${mode}`);
-  // 错题分组进入时，只保留指定题型
+  // 错题分组 / 专项练习进入时，只保留指定题型
   if (state.qtype) list = list.filter(q => q.type === state.qtype);
+  // 判断题专项方向：right 只留答案为“对”，wrong 只留答案为“错”
+  if (state.answerDir === "right") list = list.filter(q => q.type === "judge" && q.answer === "对");
+  else if (state.answerDir === "wrong") list = list.filter(q => q.type === "judge" && q.answer === "错");
   // 兜底：每题补全 record 字段，杜绝空值
   list.forEach(q => { q.record = Object.assign(defaultRecord(), q.record || {}); });
 
   let restored = false;
   if (resume) {
     const p = loadProgress(state.deckId);
-    // 仅当缓存的模式/题型与本次一致、题序仍有效时才恢复
-    if (p && p.mode === mode && (p.qtype || null) === state.qtype && Array.isArray(p.order) && p.order.length) {
+    // 仅当缓存的模式/题型/判断方向与本次一致、题序仍有效时才恢复
+    if (p && p.mode === mode && (p.qtype || null) === state.qtype && (p.answerDir || null) === state.answerDir && Array.isArray(p.order) && p.order.length) {
       const byId = new Map(list.map(q => [q.id, q]));
       const ordered = p.order.map(id => byId.get(id)).filter(Boolean);
       if (ordered.length) {
