@@ -73,8 +73,13 @@
   /* 长按进入编辑/拖拽态 */
   .qb-card.editing{background:var(--soft);}
   .qb-card.dragging{box-shadow:0 8px 24px rgba(30,64,175,.20);opacity:.96;transform:scale(1.02);z-index:5;}
-  .deck-del{position:absolute;top:10px;right:10px;width:24px;height:24px;border-radius:50%;background:#fee2e2;color:#dc2626;border:none;font-size:13px;line-height:1;display:none;align-items:center;justify-content:center;cursor:pointer;}
-  .qb-card.editing .deck-del{display:flex;}
+  /* 右侧操作区：公开/私密标签在上，重命名/删除在下，垂直居中对齐 */
+  .deck-actions{display:flex;flex-direction:column;align-items:center;gap:6px;flex-shrink:0;}
+  .deck-opts{display:flex;gap:6px;}
+  .deck-rename,.deck-del{width:24px;height:24px;border-radius:50%;border:none;line-height:1;display:none;align-items:center;justify-content:center;cursor:pointer;}
+  .deck-rename{background:#dbeafe;color:#2563eb;font-size:12px;}
+  .deck-del{background:#fee2e2;color:#dc2626;font-size:13px;}
+  .qb-card.editing .deck-rename,.qb-card.editing .deck-del{display:flex;}
   /* 拖拽时列表内卡片避免误触滚动 */
   #deck-list.dragging{touch-action:none;}
   /* 编辑态底部固定完成工具条 */
@@ -83,9 +88,6 @@
   .deck-edit-bar .done-btn{height:44px;padding:0 30px;border:none;border-radius:12px;background:var(--primary);color:#fff;font-size:16px;font-weight:600;cursor:pointer;}
   /* 编辑态给列表底部留白，避免被固定工具条遮挡 */
   #deck-list.edit-mode{padding-bottom:88px;}
-  /* 编辑态重命名按钮（删除按钮左侧） */
-  .deck-rename{position:absolute;top:10px;right:42px;width:24px;height:24px;border-radius:50%;background:#dbeafe;color:#2563eb;border:none;font-size:12px;line-height:1;display:none;align-items:center;justify-content:center;cursor:pointer;}
-  .qb-card.editing .deck-rename{display:flex;}
   /* 重命名弹窗 */
   .rename-mask{position:fixed;inset:0;background:rgba(15,23,42,.45);z-index:300;display:none;align-items:center;justify-content:center;padding:24px;}
   .rename-mask.show{display:flex;}
@@ -1351,11 +1353,14 @@ function renderDeckList(decks) {
       <div class="pic">📘</div>
       <div class="meta">
         <div class="t">${escapeHtml(d.name)}</div>
-        <div class="muted">${d.question_count} 题 · ${escapeHtml(d.source || "")}</div>
       </div>
-      <button class="deck-pub-btn ${d.is_public ? "on" : ""}" data-pub="${d.id}" data-pub-state="${d.is_public ? 1 : 0}" title="切换对好友的公开范围">${d.is_public ? "公开" : "私密"}</button>
-      <button class="deck-rename" data-rename="${d.id}" title="重命名题库">✏️</button>
-      <button class="deck-del" data-del="${d.id}" title="删除题库">✕</button>
+      <div class="deck-actions">
+        <button class="deck-pub-btn ${d.is_public ? "on" : ""}" data-pub="${d.id}" data-pub-state="${d.is_public ? 1 : 0}" title="切换对好友的公开范围">${d.is_public ? "公开" : "私密"}</button>
+        <div class="deck-opts">
+          <button class="deck-rename" data-rename="${d.id}" title="重命名题库">✏️</button>
+          <button class="deck-del" data-del="${d.id}" title="删除题库">✕</button>
+        </div>
+      </div>
     </div>`).join("");
 }
 
@@ -1408,7 +1413,6 @@ async function goExams() {
         <div class="pic">📘</div>
         <div class="meta">
           <div class="t">${escapeHtml(d.name)}</div>
-          <div class="muted">${d.question_count} 题 · ${escapeHtml(d.source || "")}</div>
         </div>
       </div>`).join("");
     box.onclick = (e) => {
@@ -2897,7 +2901,6 @@ function renderUpDecks(decks) {
       <div class="pic">📘</div>
       <div class="meta">
         <div class="t">${escapeHtml(d.name)}</div>
-        <div class="muted">${d.question_count} 题 · ${escapeHtml(d.source || "")}</div>
       </div>
     </div>`).join("");
 }
