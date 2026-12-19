@@ -69,11 +69,15 @@ def _section_type(title: str) -> str:
 
 
 def _normalize_judge(text: str) -> str:
-    """判断题答案归一为 对 / 错。"""
+    """判断题答案归一为 对 / 错。
+
+    判断题选项固定为 A.对 / B.错，部分文档答案行用字母 A/B 指代，
+    一并映射：A/a → 对，B/b → 错。
+    """
     t = text.strip()
-    if t in ("对", "正确", "√", "T", "t", "是"):
+    if t in ("对", "正确", "√", "T", "t", "是", "A", "a"):
         return "对"
-    if t in ("错", "错误", "×", "F", "f", "否"):
+    if t in ("错", "错误", "×", "F", "f", "否", "B", "b"):
         return "错"
     return t
 
