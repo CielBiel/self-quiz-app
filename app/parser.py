@@ -16,10 +16,12 @@
 import re
 from typing import List, Dict, Tuple
 
-# 题干：以“数字 + 点号”开头（顿号“、”用于答案内部枚举，不误判为新题干）
-RE_QUESTION = re.compile(r"^\d+\s*[.．]\s*(.+)$")
+# 题干：以“数字 + 点号/顿号”开头（group1=题号，group2=题干）
+RE_QUESTION = re.compile(r"^(\d+)\s*[.．、]\s*(.+)$")
 # 选项：以 A~H + 点/顿号 开头
 RE_OPTION = re.compile(r"^([A-H])\s*[.、．]\s*(.+)$")
+# 集中答案串片段：1.D / 2、AB / 3.对（题号 + 答案）
+RE_NUM_ANSWER = re.compile(r"(\d+)\s*[.、．]\s*([A-Ha-h对错正确错误]+)")
 # 客观题答案：【答案】后接字母或 对/错
 RE_ANSWER = re.compile(r"^【答案】\s*(.+?)\s*$")
 # 主观题答案标记行
@@ -55,10 +57,10 @@ _WRONG_MARKS = ["❎", "❌", "✘", "✗", "×"]
 
 def _section_type(title: str) -> str:
     """根据分节标题文字判断题型。"""
-    if "单项" in title or "单选" in title:
-        return "single"
     if "多项" in title or "多选" in title:
         return "multi"
+    if "单项" in title or "单选" in title or "选择" in title:
+        return "single"
     if "判断" in title:
         return "judge"
     if "简答" in title:
@@ -94,6 +96,18 @@ def _extract_judge_mark(text: str):
     return None, text
 
 
+def _extract_bracket(text: str):
+    """提取题干内嵌括号答案：（D）/（BD）/（对）。
+
+    返回 (答案原文, 去掉括号后的题干)；无括号答案时为 (None, 原文)。
+    """
+    m = RE_BRACKET.search(text)
+    if not m:
+        return None, text
+    stem = RE_BRACKET.sub("", text).strip()
+    return m.group(1), stem
+
+
 def _strip_marks(text: str) -> str:
     """去掉选项文字里夹带的对错符号。"""
     return "".join(ch for ch in text if ch not in "".join(_RIGHT_MARKS + _WRONG_MARKS)).strip()
@@ -113,6 +127,12 @@ def _clean_content(text: str) -> str:
     t = re.sub(r"答题卡\s*$", "", t).strip()
     # 序号前必须是句末标点，避免误删“统一”等正常结尾里的单字
     t = re.sub(r"[。！？!?]\s*[一二三四五六七八九十]{1,2}\s*$", "", t).strip()
+    # 括号答案剥离后留下的悬空空格与重复标点
+    t = re.sub(r"\s+", " ", t).strip()
+    t = re.sub(r"\s+([、，。；：！？])", r"\1", t)
+    t = re.sub(r"[？?]。", "？", t)
+    t = re.sub(r"。。+", "。", t)
+    t = re.sub(r"[、，；：]\s*$", "", t).strip()
     return t
 
 
@@ -129,6 +149,8 @@ def parse_paragraphs(ps: List[str]) -> Tuple[List[Dict], List[str]]:
     n = len(ps)
     current: Dict | None = None
     pending_split = False  # 刚因重复标号拆出新题，下一答案应回填前一题
+    answer_key: Dict[int, str] = {}   # 文末集中答案串：题号 -> 答案原文（优先级最高）
+    in_answer_block = False            # 已进入“参考答案”集中答案块
 
     def close_current():
         nonlocal current
@@ -196,9 +218,25 @@ def parse_paragraphs(ps: List[str]) -> Tuple[List[Dict], List[str]]:
             current["_in_answer"] = True
             continue
 
-        # 4) 选项行（客观题收集）
+        # 3.5) “参考答案”独立标题行：客观题卷库进入文末集中答案块，
+        #      后续片段按题号回填答案（优先级高于题干括号与选项 √）。
+        if line in ("参考答案", "参考要点") or RE_ESSAY_MARK.match(line):
+            close_current()
+            in_answer_block = True
+            continue
+
+        # 3.6) 文末集中答案串：一行内含 ≥2 个“题号+答案”片段（1.D 2.C…）。
+        #      解析片段存入 answer_key，该行本身不作为题目。
+        num_answers = RE_NUM_ANSWER.findall(line)
+        if in_answer_block or len(num_answers) >= 2:
+            for num, raw in num_answers:
+                answer_key[int(num)] = raw
+            in_answer_block = True
+            continue
+
+        # 4) 选项行（客观题收集；题型未定的题目也先收下，避免选项被漏）
         m_opt = RE_OPTION.match(line)
-        if m_opt and current is not None and current["type"] in ("single", "multi", "judge"):
+        if m_opt and current is not None and current["type"] not in ("essay", "blank", "calc"):
             # 判断题只存「对/错」答案，不收集 A/B 字母选项（前端用对错按钮作答）
             if current["type"] == "judge":
                 continue
@@ -235,13 +273,25 @@ def parse_paragraphs(ps: List[str]) -> Tuple[List[Dict], List[str]]:
             looks_like_stem = bool(re.search(r"[？?]", line))
             if (current is not None and current["type"] in ("essay", "blank", "calc")
                     and not looks_like_stem):
-                seg = re.sub(r"^\d+\s*[.．]\s*", "", line).strip()
+                seg = re.sub(r"^\d+\s*[.．、]\s*", "", line).strip()
                 if not _is_noise_line(seg):
                     current["answer"] = (current["answer"] + "\n" + seg).strip()
                 continue
             close_current()
             pending_split = False
-            current = new_question(qtype, _clean_content(m_q.group(1)))
+            qnum = int(m_q.group(1))
+            raw_bracket, stem = _extract_bracket(m_q.group(2))
+            current = new_question(qtype, _clean_content(stem))
+            current["_num"] = qnum
+            # 内嵌括号答案兜底（文末集中答案串在收尾时覆盖）
+            if raw_bracket:
+                if current["type"] == "judge":
+                    if not current["answer"]:
+                        current["answer"] = _normalize_judge(raw_bracket)
+                elif current["type"] == "multi":
+                    current["answer"] = ",".join(sorted(set(raw_bracket.upper())))
+                else:
+                    current["answer"] = raw_bracket.upper()
             continue
 
         # 5.6) 中文序号题干（论述卷库：一. / 二. …）→ 主观题下收束上一题并新建
@@ -309,6 +359,29 @@ def parse_paragraphs(ps: List[str]) -> Tuple[List[Dict], List[str]]:
 
     close_current()
 
+    # ---- 文末集中答案串按题号回填（优先级最高，覆盖题干括号与选项 √）----
+    def _apply_answer(it: Dict, raw: str):
+        if it["type"] == "judge":
+            it["answer"] = _normalize_judge(raw)
+        elif it["type"] == "multi":
+            it["answer"] = ",".join(sorted(set(raw.upper())))
+        else:
+            it["answer"] = raw.upper()
+
+    for it in items:
+        num = it.get("_num")
+        if num is not None and num in answer_key:
+            _apply_answer(it, answer_key[num])
+
+    # 题型推断：仍为 unknown 但已收下选项的客观题，按答案字母个数判定单选/多选
+    for it in items:
+        if it["type"] == "unknown" and it["options"]:
+            letters = [a for a in (it["answer"] or "").upper() if a in "ABCDEFGH"]
+            it["type"] = "multi" if len(letters) >= 2 else "single"
+        # √ 选项兜底：客观题仍无答案时，用带对勾的选项标号回填
+        if it["type"] in ("single", "multi") and not it["answer"] and it.get("_correct_label"):
+            it["answer"] = it["_correct_label"]
+
     # 剔除文档标题 / 前言残题：题型未定、无答案、无选项、且不含问号设问
     items = [
         it for it in items
@@ -334,5 +407,6 @@ def parse_paragraphs(ps: List[str]) -> Tuple[List[Dict], List[str]]:
         it.pop("_in_answer", None)
         it.pop("_correct_label", None)
         it.pop("_has_options", None)
+        it.pop("_num", None)
 
     return items, warnings
