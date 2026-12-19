@@ -325,6 +325,7 @@ def _load_question(q) -> dict:
             "last_result": q["last_result"] if "last_result" in q.keys() else None,
             "is_wrong": _num("is_wrong"),
             "is_favorite": _num("is_favorite"),
+            "is_chop": _num("is_chop"),
         },
     }
 
@@ -333,7 +334,7 @@ def _load_question(q) -> dict:
 def list_questions(deck_id: int, mode: str = "order", current: dict = Depends(auth.require_auth)):
     """
     某题库下的题目列表。
-    mode: order 顺序 / wrong 错题 / favorite 收藏
+    mode: order 顺序 / wrong 错题 / favorite 收藏 / chop 斩题
     题库归属本人，或为好友公开题库时可读；记录按当前做题人隔离。
     """
     conn = database.get_conn()
@@ -343,7 +344,7 @@ def list_questions(deck_id: int, mode: str = "order", current: dict = Depends(au
 
     uid = current["id"]
     sql = """
-        SELECT q.*, r.times, r.correct_times, r.streak, r.last_result, r.is_wrong, r.is_favorite
+        SELECT q.*, r.times, r.correct_times, r.streak, r.last_result, r.is_wrong, r.is_favorite, r.is_chop
         FROM questions q LEFT JOIN records r ON r.question_id = q.id AND r.user_id = ?
         WHERE q.deck_id = ?
     """
@@ -352,6 +353,8 @@ def list_questions(deck_id: int, mode: str = "order", current: dict = Depends(au
         sql += " AND r.is_wrong = 1"
     elif mode == "favorite":
         sql += " AND r.is_favorite = 1"
+    elif mode == "chop":
+        sql += " AND r.is_chop = 1"
     sql += " ORDER BY q.order_no"
 
     rows = conn.execute(sql, params + [deck_id]).fetchall()
@@ -497,6 +500,17 @@ def fav_question(question_id: int, current: dict = Depends(auth.require_auth)):
     return answer_service.toggle_favorite(question_id, current["id"])
 
 
+@app.post("/api/questions/{question_id}/chop", dependencies=[Depends(auth.require_auth)])
+def chop_question(question_id: int, current: dict = Depends(auth.require_auth)):
+    """切换当前做题人对该题的斩题（自选重点攻克清单）。"""
+    conn = database.get_conn()
+    if not _readable_question(conn, question_id, current["id"]):
+        conn.close()
+        raise HTTPException(status_code=404, detail="题目不存在")
+    conn.close()
+    return answer_service.toggle_chop(question_id, current["id"])
+
+
 @app.get("/api/decks/{deck_id}/sheet", dependencies=[Depends(auth.require_auth)])
 def answer_sheet(deck_id: int, current: dict = Depends(auth.require_auth)):
     """答题卡：每题对错状态，用于成绩网格；记录按当前做题人隔离。"""
@@ -532,7 +546,8 @@ def deck_stats(deck_id: int, current: dict = Depends(auth.require_auth)):
         """
         SELECT
             SUM(CASE WHEN r.is_wrong = 1 THEN 1 ELSE 0 END) AS wrong,
-            SUM(CASE WHEN r.is_favorite = 1 THEN 1 ELSE 0 END) AS fav
+            SUM(CASE WHEN r.is_favorite = 1 THEN 1 ELSE 0 END) AS fav,
+            SUM(CASE WHEN r.is_chop = 1 THEN 1 ELSE 0 END) AS chop
         FROM questions q LEFT JOIN records r ON r.question_id = q.id AND r.user_id = ?
         WHERE q.deck_id = ?
         """,
@@ -555,6 +570,7 @@ def deck_stats(deck_id: int, current: dict = Depends(auth.require_auth)):
     return {
         "wrong_total": totals["wrong"] or 0,
         "favorite_total": totals["fav"] or 0,
+        "chop_total": totals["chop"] or 0,
         "wrong_by_type": by_type,
     }
 

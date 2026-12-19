@@ -106,11 +106,12 @@ def record_answer(question_id: int, user_answer: str, user_id: int) -> dict:
         last_result = "none"
 
     is_favorite = row["is_favorite"] if row else 0
+    is_chop = row["is_chop"] if row else 0
 
     conn.execute(
         """
-        INSERT INTO records (user_id, question_id, times, correct_times, streak, last_result, is_wrong, is_favorite, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now','localtime'))
+        INSERT INTO records (user_id, question_id, times, correct_times, streak, last_result, is_wrong, is_favorite, is_chop, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now','localtime'))
         ON CONFLICT(user_id, question_id) DO UPDATE SET
             times=excluded.times,
             correct_times=excluded.correct_times,
@@ -118,9 +119,10 @@ def record_answer(question_id: int, user_answer: str, user_id: int) -> dict:
             last_result=excluded.last_result,
             is_wrong=excluded.is_wrong,
             is_favorite=excluded.is_favorite,
+            is_chop=excluded.is_chop,
             updated_at=excluded.updated_at
         """,
-        (user_id, question_id, times, correct_times, streak, last_result, is_wrong, is_favorite),
+        (user_id, question_id, times, correct_times, streak, last_result, is_wrong, is_favorite, is_chop),
     )
     conn.commit()
     conn.close()
@@ -182,3 +184,24 @@ def toggle_favorite(question_id: int, user_id: int) -> dict:
     conn.commit()
     conn.close()
     return {"is_favorite": fav}
+
+
+def toggle_chop(question_id: int, user_id: int) -> dict:
+    """切换当前用户对该题的斩题状态，返回最新是否斩题。"""
+    conn = database.get_conn()
+    row = conn.execute(
+        "SELECT is_chop FROM records WHERE question_id=? AND user_id=?",
+        (question_id, user_id),
+    ).fetchone()
+    chop = 0 if (row and row["is_chop"]) else 1
+    conn.execute(
+        """
+        INSERT INTO records (user_id, question_id, is_chop, updated_at)
+        VALUES (?, ?, ?, datetime('now','localtime'))
+        ON CONFLICT(user_id, question_id) DO UPDATE SET is_chop=excluded.is_chop
+        """,
+        (user_id, question_id, chop),
+    )
+    conn.commit()
+    conn.close()
+    return {"is_chop": chop}

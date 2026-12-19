@@ -151,6 +151,12 @@
   .type-row .tr-label{font-size:15px;}
   .type-row .tr-count{font-size:14px;color:var(--sub);}
   .type-row.disabled{opacity:.4;pointer-events:none;}
+  .chop-row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:16px 4px;border-bottom:1px solid var(--line);}
+  .chop-row:last-child{border-bottom:none;}
+  .chop-main{flex:1;min-width:0;}
+  .chop-text{margin-top:6px;font-size:15px;line-height:1.5;word-break:break-word;}
+  .chop-del{flex:none;border:1px solid var(--line);background:var(--soft);color:var(--sub);border-radius:10px;padding:6px 12px;font-size:13px;cursor:pointer;}
+  .chop-empty{padding:32px 8px;text-align:center;color:var(--sub);font-size:14px;line-height:1.6;}
   .cat-title{font-size:14px;font-weight:600;margin:14px 4px 8px;color:var(--text);}
 
   /* ===== 答题页 ===== */
@@ -496,6 +502,7 @@
         <div class="f" onclick="openCategoryHub()"><div class="fic">🗂️</div><div class="fn">专项练习</div></div>
         <div class="f" onclick="openWrongHub()"><div class="fic">❌</div><div class="fn">易错题</div><div class="badge hide" id="badge-wrong">0</div></div>
         <div class="f" onclick="startPractice('favorite')"><div class="fic">⭐</div><div class="fn">收藏题</div><div class="badge hide" id="badge-fav">0</div></div>
+        <div class="f" onclick="openChopHub()"><div class="fic">✂️</div><div class="fn">我的斩题</div><div class="badge hide" id="badge-chop">0</div></div>
         <div class="f big blue" id="f-exam" onclick="openExamSetup()"><div class="fic">✅</div><div class="fn">模拟考试</div></div>
         <div class="f" onclick="goSheet()"><div class="fic">🔢</div><div class="fn">答题卡</div></div>
         <div class="f" id="f-add" onclick="goAddQuestion()"><div class="fic">✏️</div><div class="fn">录题</div></div>
@@ -562,6 +569,7 @@
 
     <div class="action-bar">
       <button class="ab" id="ab-fav" onclick="toggleFav()"><div class="ai">☆</div>收藏</button>
+      <button class="ab" id="ab-chop" onclick="toggleChop()"><div class="ai">✂️</div>斩题</button>
       <button class="ab correct"><div class="ai">✓</div><span id="ab-correct">0</span></button>
       <button class="ab wrong"><div class="ai">✕</div><span id="ab-wrong">0</span></button>
       <button class="ab" onclick="goSheet()"><div class="ai">🔢</div>答题卡</button>
@@ -604,6 +612,31 @@
     </div>
     <div class="section">
       <div class="card" id="wrong-type-list"></div>
+    </div>
+  </div>
+
+  <!-- ===== 我的斩题（自选重点攻克清单） ===== -->
+  <div class="view" id="view-chop">
+    <div class="topbar" style="background:var(--card);color:var(--text);">
+      <div class="row">
+        <div class="back" onclick="goDeck()">‹</div>
+        <div style="font-size:17px;font-weight:600;">我的斩题</div>
+      </div>
+    </div>
+    <div class="section">
+      <div class="card wrong-hero">
+        <div class="wh-num" id="chop-total">0</div>
+        <div class="wh-label">已收录斩题（题）</div>
+      </div>
+    </div>
+    <div class="section">
+      <div class="feat">
+        <div class="f big" onclick="startPractice('chop')"><div class="fic">📋</div><div class="fn">顺序练习</div></div>
+        <div class="f big blue" onclick="startPractice('chop',null,null,false,'random')"><div class="fic">🎯</div><div class="fn">随机练习</div></div>
+      </div>
+    </div>
+    <div class="section">
+      <div class="card" id="chop-list"></div>
     </div>
   </div>
 
@@ -1083,7 +1116,7 @@ const TYPE_LABEL = { single: "单选", multi: "多选", judge: "判断", blank: 
 const SUBJECTIVE_TYPES = ["essay", "blank", "calc"];
 
 /* ================= 本轮练习进度缓存（按题库各自保留，本地持久化） ================= */
-const MODE_LABEL = { order: "顺序练习", random: "随机练习", wrong: "易错题", favorite: "收藏题" };
+const MODE_LABEL = { order: "顺序练习", random: "随机练习", wrong: "易错题", favorite: "收藏题", chop: "我的斩题" };
 const progressKey = (deckId) => `quiz_progress_${deckId}`;
 
 /* 把当前本轮进度写入对应题库的本地缓存 */
@@ -1158,6 +1191,7 @@ const NAV_PARENT = {
   "view-edit": "view-quiz",
   "view-wrong": "view-deck",
   "view-category": "view-deck",
+  "view-chop": "view-deck",
   "view-profile": "view-home",
   "view-settings": "view-profile",
   "view-user-profile": "view-friends",
@@ -1624,6 +1658,7 @@ async function loadDeckStats() {
     state.stats = s;
     setBadge("badge-wrong", s.wrong_total);
     setBadge("badge-fav", s.favorite_total);
+    setBadge("badge-chop", s.chop_total);
     return s;
   } catch (e) { return null; }
 }
@@ -1644,6 +1679,40 @@ const WRONG_GROUPS = [
   { key: "calc",   label: "计算题" },
   { key: "essay",  label: "问答题" },
 ];
+
+/* ================= 我的斩题 ================= */
+/* 进入斩题清单页：拉取当前题库已收录的斩题，逐条展示并可移除 */
+async function openChopHub() {
+  const list = await api(`/api/decks/${state.deckId}/questions?mode=chop`);
+  document.getElementById("chop-total").textContent = list.length;
+  const box = document.getElementById("chop-list");
+  if (!list.length) {
+    box.innerHTML = `<div class="chop-empty">暂无斩题，做题时点击底部「斩题」按钮收录想重点攻克的题。</div>`;
+    go("view-chop");
+    return;
+  }
+  box.innerHTML = list.map(q => `
+    <div class="chop-row">
+      <div class="chop-main">
+        <span class="q-type">${TYPE_LABEL[q.type]}</span>
+        <div class="chop-text">${escapeHtml(q.content)}</div>
+      </div>
+      <button class="chop-del" onclick="removeChop(${q.id}, this)">移除</button>
+    </div>`).join("");
+  go("view-chop");
+}
+
+/* 从斩题清单移除单题：调用切换接口，刷新角标与清单 */
+async function removeChop(id, btn) {
+  await api(`/api/questions/${id}/chop`, { method: "POST" });
+  if (state.stats) state.stats.chop_total = Math.max(0, (state.stats.chop_total || 0) - 1);
+  setBadge("badge-chop", state.stats ? state.stats.chop_total : 0);
+  const row = btn.closest(".chop-row");
+  row.remove();
+  const remain = document.querySelectorAll("#chop-list .chop-row").length;
+  document.getElementById("chop-total").textContent = remain;
+  if (remain === 0) openChopHub();
+}
 
 /* 进入错题本汇总页：总数 + 按题型分组 */
 async function openWrongHub() {
@@ -1738,11 +1807,14 @@ function defaultRecord() {
 }
 
 /* ================= 开始练习 ================= */
-async function startPractice(mode, qtype, answerDir = null, resume = false) {
+async function startPractice(mode, qtype, answerDir = null, resume = false, arrange = null) {
   state.mode = mode;
   state.qtype = qtype || null;
   state.answerDir = answerDir || null;
-  let list = await api(`/api/decks/${state.deckId}/questions?mode=${mode}`);
+  // source 决定后端取哪子集（顺序/错题/收藏/斩题）；random 是排列方式而非来源
+  const source = mode === "random" ? "order" : mode;
+  state.arrange = arrange || (mode === "random" ? "random" : "order");
+  let list = await api(`/api/decks/${state.deckId}/questions?mode=${source}`);
   // 错题分组 / 专项练习进入时，只保留指定题型
   if (state.qtype) list = list.filter(q => q.type === state.qtype);
   // 判断题专项方向：right 只留答案为“对”，wrong 只留答案为“错”
@@ -1771,8 +1843,8 @@ async function startPractice(mode, qtype, answerDir = null, resume = false) {
     }
   }
   if (!restored) {
-    // 新开一套：随机练习打乱顺序，本轮进度归零
-    if (mode === "random") list = shuffle([...list]);
+    // 新开一套：随机模式打乱顺序，本轮进度归零
+    if (state.arrange === "random") list = shuffle([...list]);
     state.idx = 0;
     state.viewMode = "answer";
     state.correctCount = 0; state.wrongCount = 0;
@@ -1875,6 +1947,7 @@ function renderQuestion() {
     document.getElementById("next-box").style.display = "none";
   }
   document.getElementById("ab-fav").querySelector(".ai").textContent = q.record.is_favorite ? "★" : "☆";
+  document.getElementById("ab-chop").querySelector(".ai").textContent = q.record.is_chop ? "✂️" : "➕";
   document.getElementById("ab-correct").textContent = state.correctCount;
   document.getElementById("ab-wrong").textContent = state.wrongCount;
   saveProgress();
@@ -1947,6 +2020,7 @@ function renderReview() {
   document.getElementById("next-box").style.display = "block";
 
   document.getElementById("ab-fav").querySelector(".ai").textContent = q.record.is_favorite ? "★" : "☆";
+  document.getElementById("ab-chop").querySelector(".ai").textContent = q.record.is_chop ? "✂️" : "➕";
   saveProgress();
 }
 
@@ -2231,6 +2305,19 @@ async function toggleFav() {
   const q = state.questions[state.idx];
   const r = await api(`/api/questions/${q.id}/favorite`, { method: "POST" });
   document.getElementById("ab-fav").querySelector(".ai").textContent = r.is_favorite ? "★" : "☆";
+}
+
+/* ================= 斩题（自选重点攻克清单） ================= */
+async function toggleChop() {
+  const q = state.questions[state.idx];
+  const r = await api(`/api/questions/${q.id}/chop`, { method: "POST" });
+  q.record.is_chop = r.is_chop;
+  document.getElementById("ab-chop").querySelector(".ai").textContent = r.is_chop ? "✂️" : "➕";
+  // 角标数量随收录/移出即时刷新
+  if (state.stats) {
+    state.stats.chop_total = Math.max(0, (state.stats.chop_total || 0) + (r.is_chop ? 1 : -1));
+    setBadge("badge-chop", state.stats.chop_total);
+  }
 }
 
 /* ================= 答题卡 ================= */

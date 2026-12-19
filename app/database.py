@@ -101,6 +101,7 @@ def init_db() -> None:
             last_result   TEXT,                    -- 最近一次结果 correct / wrong / none
             is_wrong      INTEGER DEFAULT 0,       -- 是否在错题本 0/1
             is_favorite   INTEGER DEFAULT 0,        -- 是否收藏 0/1
+            is_chop       INTEGER DEFAULT 0,        -- 是否斩题（自选重点攻克清单）0/1
             updated_at    TEXT,
             UNIQUE(user_id, question_id)
         )
@@ -217,6 +218,7 @@ def init_db() -> None:
                 last_result   TEXT,
                 is_wrong      INTEGER DEFAULT 0,
                 is_favorite   INTEGER DEFAULT 0,
+                is_chop       INTEGER DEFAULT 0,
                 updated_at    TEXT,
                 UNIQUE(user_id, question_id)
             )
@@ -225,13 +227,18 @@ def init_db() -> None:
         cur.execute(
             """
             INSERT INTO records (id, user_id, question_id, times, correct_times, streak,
-                                 last_result, is_wrong, is_favorite, updated_at)
+                                 last_result, is_wrong, is_favorite, is_chop, updated_at)
             SELECT id, user_id, question_id, times, correct_times, streak,
-                   last_result, is_wrong, is_favorite, updated_at FROM records_old
+                   last_result, is_wrong, is_favorite, 0, updated_at FROM records_old
             WHERE question_id IN (SELECT id FROM questions)
             """
         )
         cur.execute("DROP TABLE records_old")
+
+    # ---- 旧库兼容：老库 records 表没有 is_chop 列时补齐（默认未斩题） ----
+    record_cols_now = {row["name"] for row in cur.execute("PRAGMA table_info(records)").fetchall()}
+    if "is_chop" not in record_cols_now:
+        cur.execute("ALTER TABLE records ADD COLUMN is_chop INTEGER NOT NULL DEFAULT 0")
 
     # ---- 旧库兼容迁移：老库 decks 表没有 sort_order / owner_id 列时补齐 ----
     deck_cols = {row["name"] for row in cur.execute("PRAGMA table_info(decks)").fetchall()}
