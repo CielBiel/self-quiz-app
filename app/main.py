@@ -10,6 +10,7 @@ import re
 import json
 import socket
 import tempfile
+import logging
 from pathlib import Path
 
 from fastapi import FastAPI, Depends, HTTPException, UploadFile, File
@@ -18,6 +19,11 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from . import database, auth, answer_service, importer, llm_service
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s %(name)s %(levelname)s: %(message)s",
+)
 
 app = FastAPI(title="自用刷题工具", version="0.1.0")
 
@@ -485,7 +491,7 @@ def backfill_suspicious(current: dict = Depends(auth.require_auth)):
             "answer": r["answer"],
             "analysis": r["analysis"] or "",
         }
-        result = importer._review(raw)
+        result = importer._review_one(raw)
         conn.execute(
             """
             UPDATE questions SET type=?, content=?, answer=?, analysis=?,
@@ -1693,13 +1699,13 @@ def remove_user(uid: int, admin: dict = Depends(require_admin)):
 
 # ---------- 上传导入 ----------
 @app.post("/api/import", dependencies=[Depends(auth.require_auth)])
-async def upload_import(file: UploadFile = File(...), current: dict = Depends(auth.require_auth)):
-    """上传 Word/Excel 题库并解析入库（同名文档只补新增题），归属当前账号。"""
+def upload_import(file: UploadFile = File(...), current: dict = Depends(auth.require_auth)):
+    """上传 Word/Excel 题库并规则入库（同名文档只补新增题），归属当前账号；AI 复检后台异步进行。"""
     suffix = Path(file.filename or "quiz.xlsx").suffix.lower()
     if suffix not in (".docx", ".xlsx"):
         raise HTTPException(status_code=400, detail="仅支持 Word(.docx) 与 Excel(.xlsx) 文件")
     with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
-        tmp.write(await file.read())
+        tmp.write(file.file.read())
         tmp_path = tmp.name
     try:
         result = importer.import_file(tmp_path, current["id"], source_name=file.filename)

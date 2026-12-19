@@ -4,13 +4,25 @@
 - 支持 Word(.docx) 与 Excel(.xlsx) 两种来源。
 - 同名文档重复上传时，只补入库库里没有的新题；旧题目、错题标记、收藏记录全部保留。
 - 同一题库内题干重复的题目自动跳过（去重）。
-- 导入后先进入「待确认」状态（pending）：经 DeepSeek 复检规整，生成原题 vs 建议对照，
-  人工逐条确认后才转为可练习；AI 不可用时降级走规则结果，不阻断导入。
+
+复检策略（避免导入请求长时间阻塞、卡住全站）：
+- 导入接口只做规则解析 + 入库（题目先进入 pending 待确认状态），随后立即返回；
+- AI 复检放到后台线程池并发执行（默认 3 并发、单题超时 10 秒），逐题规整后回写；
+- AI 不可用 / 超时 / 解析失败一律降级为规则结果，不阻断导入，也不抛出异常。
 """
 import json
+import logging
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from . import database, parser, excel_parser, llm_service
+
+logger = logging.getLogger("importer")
+
+# 后台 AI 复检并发数与单题超时（秒）
+REVIEW_WORKERS = 3
+REVIEW_TIMEOUT = 10.0
 
 
 def _parse_source(file_path: str):
@@ -29,9 +41,9 @@ def _parse_source(file_path: str):
     raise ValueError("仅支持 .docx / .xlsx 文件")
 
 
-def _review(raw: dict) -> dict:
+def _review_one(raw: dict) -> dict:
     """
-    对规则解析结果做 AI 复检。
+    对规则解析结果做一次 AI 复检。
     返回 {type, content, options, answer, analysis, issue, ai_fixed}；
     答案一律以源文件为准，不采信模型输出。AI 不可用则降级返回规则结果。
     """
@@ -47,10 +59,9 @@ def _review(raw: dict) -> dict:
     if not llm_service.review_enabled():
         return base
     try:
-        reviewed = llm_service.review_question(raw)
+        reviewed = llm_service.review_question(raw, timeout=REVIEW_TIMEOUT)
     except Exception as exc:  # 复检异常不阻断导入
-        import logging
-        logging.getLogger("importer").warning("复检失败：%s", exc)
+        logger.warning("复检失败：%s", exc)
         return base
     if not reviewed:
         return base
@@ -67,9 +78,62 @@ def _review(raw: dict) -> dict:
     return base
 
 
+def _persist_review(qid: int, result: dict) -> None:
+    """把单题复检结果回写数据库（每题独立连接，线程内使用）。"""
+    conn = database.get_conn()
+    try:
+        conn.execute(
+            """
+            UPDATE questions SET type=?, content=?, answer=?, analysis=?, ai_fixed=?, issue=?
+            WHERE id=?
+            """,
+            (
+                result["type"], result["content"], result["answer"], result["analysis"],
+                result["ai_fixed"], result["issue"], qid,
+            ),
+        )
+        # 用建议选项整体替换（判断题不写字母选项）
+        conn.execute("DELETE FROM options WHERE question_id=?", (qid,))
+        if result["type"] != "judge":
+            for opt in result["options"]:
+                conn.execute(
+                    "INSERT INTO options (question_id, label, text) VALUES (?, ?, ?)",
+                    (qid, opt["label"], opt["text"]),
+                )
+        conn.commit()
+    except Exception as exc:
+        logger.warning("回写复检结果失败 qid=%s：%s", qid, exc)
+        conn.rollback()
+    finally:
+        conn.close()
+
+
+def _review_task(items: list) -> None:
+    """后台复检任务：线程池并发处理 [(qid, raw), ...]，单题异常互不影响。"""
+    def work(item):
+        qid, raw = item
+        try:
+            result = _review_one(raw)
+            if result["content"]:
+                _persist_review(qid, result)
+        except Exception as exc:
+            logger.warning("后台复检异常 qid=%s：%s", qid, exc)
+
+    with ThreadPoolExecutor(max_workers=REVIEW_WORKERS) as ex:
+        list(ex.map(work, items))
+
+
+def review_background(items: list) -> None:
+    """在后台守护线程中并发复检题目；立即返回，不阻塞导入请求。"""
+    if not items:
+        return
+    thread = threading.Thread(target=_review_task, args=(items,), daemon=True)
+    thread.start()
+
+
 def import_file(file_path: str, owner_id: int, deck_name: str | None = None, source_name: str | None = None) -> dict:
     """
-    解析文档并入库（新题先进入待确认状态）。
+    解析文档并规则入库（新题先进入待确认状态），AI 复检异步在后台进行。
     :param file_path: 本地临时文件路径（.docx / .xlsx）
     :param owner_id: 归属账号 id
     :param deck_name: 题库名称，为空则用文件名
@@ -111,7 +175,7 @@ def import_file(file_path: str, owner_id: int, deck_name: str | None = None, sou
 
     imported = 0
     skipped = 0
-    ai_reviewed = 0
+    pending_items: list = []   # 待后台复检的 [(qid, raw), ...]
 
     for it in items:
         raw = {
@@ -125,14 +189,8 @@ def import_file(file_path: str, owner_id: int, deck_name: str | None = None, sou
         if not raw["content"]:
             skipped += 1
             continue
-
-        result = _review(raw)
-        # 复检后题干为空，跳过
-        if not result["content"]:
-            skipped += 1
-            continue
         # 题干重复（含本次已入库、待确认）跳过
-        if result["content"] in existing_contents:
+        if raw["content"] in existing_contents:
             skipped += 1
             continue
 
@@ -148,24 +206,23 @@ def import_file(file_path: str, owner_id: int, deck_name: str | None = None, sou
             ) VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?)
             """,
             (
-                deck_id, result["type"], result["content"], result["answer"],
-                result["analysis"], order_no, result["ai_fixed"], result["issue"],
+                deck_id, raw["type"], raw["content"], raw["answer"], raw["analysis"],
+                order_no, 0, "",
                 raw["type"], raw["content"], orig_options, raw["answer"],
             ),
         )
         question_id = cur_q.lastrowid
 
         # 判断题不写字母选项表（前端用对错按钮作答），双保险过滤残留
-        if result["type"] != "judge":
-            for opt in result["options"]:
+        if raw["type"] != "judge":
+            for opt in raw["options"]:
                 conn.execute(
                     "INSERT INTO options (question_id, label, text) VALUES (?, ?, ?)",
                     (question_id, opt["label"], opt["text"]),
                 )
-        existing_contents.add(result["content"])
+        existing_contents.add(raw["content"])
+        pending_items.append((question_id, raw))
         imported += 1
-        if result["ai_fixed"]:
-            ai_reviewed += 1
 
     # 刷新题库更新时间
     conn.execute(
@@ -175,13 +232,17 @@ def import_file(file_path: str, owner_id: int, deck_name: str | None = None, sou
     conn.commit()
     conn.close()
 
+    # 入库完成后再把新题交给后台复检，避免阻塞本次导入请求
+    review_background(pending_items)
+
     return {
         "deck_id": deck_id,
         "name": name,
         "source": source,
         "parsed": len(items),
         "imported": imported,
-        "ai_reviewed": ai_reviewed,
+        "queued": len(pending_items),
+        "ai_reviewed": 0,
         "skipped_duplicate": skipped,
         "existing": len(existing_contents),
         "warnings": warnings,

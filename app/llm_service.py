@@ -149,8 +149,11 @@ def _extract_json(text: str) -> dict:
         return {}
 
 
-def _chat(messages: list, temperature: float = 0.2) -> str:
-    """调用 chat/completions，返回模型文本；任何异常返回 None。"""
+def _chat(messages: list, temperature: float = 0.2, timeout: float | None = None) -> str:
+    """调用 chat/completions，返回模型文本；任何异常返回 None。
+
+    timeout 为单次请求超时秒数；不传则使用配置中的超时值。
+    """
     if not enabled():
         return None
     payload = {
@@ -168,8 +171,9 @@ def _chat(messages: list, temperature: float = 0.2) -> str:
         },
         method="POST",
     )
+    req_timeout = timeout if timeout is not None else _timeout()
     try:
-        with urllib.request.urlopen(req, timeout=_timeout()) as resp:
+        with urllib.request.urlopen(req, timeout=req_timeout) as resp:
             data = json.loads(resp.read().decode("utf-8"))
         return data["choices"][0]["message"]["content"]
     except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError,
@@ -204,11 +208,12 @@ _REVIEW_USER_TMPL = """待校对题目（JSON）：
 """
 
 
-def review_question(raw: dict) -> dict:
+def review_question(raw: dict, timeout: float | None = None) -> dict:
     """
     复检单道题，返回规整后的 dict；AI 不可用/开关关闭/解析失败返回 None。
     输入 raw: {type, content, options:[{label,text}], answer, analysis}
     输出: 同结构，外加 issue 字段；answer 保持源文件不变。
+    timeout: 单题调用超时秒数，不传用配置值。
     """
     if not review_enabled():
         return None
@@ -217,7 +222,7 @@ def review_question(raw: dict) -> dict:
         {"role": "system", "content": _REVIEW_SYSTEM},
         {"role": "user", "content": _REVIEW_USER_TMPL.format(raw=raw_dump)},
     ]
-    content = _chat(messages, temperature=0.1)
+    content = _chat(messages, temperature=0.1, timeout=timeout)
     if content is None:
         return None
     parsed = _extract_json(content)
@@ -268,10 +273,10 @@ _GRADE_USER_TMPL = """题目：{content}
 """
 
 
-def grade_essay(content: str, reference: str, user_answer: str) -> dict:
+def grade_essay(content: str, reference: str, user_answer: str, timeout: float | None = None) -> dict:
     """
     批改简答/论述，返回 {score, key_points, missing, comment}；不可用/开关关闭返回 None。
-    结果仅当场展示，不持久化。
+    结果仅当场展示，不持久化。timeout: 单次调用超时秒数，不传用配置值。
     """
     if not essay_enabled():
         return None
@@ -285,7 +290,7 @@ def grade_essay(content: str, reference: str, user_answer: str) -> dict:
             answer=user_answer or "（未作答）",
         )},
     ]
-    text = _chat(messages, temperature=0.3)
+    text = _chat(messages, temperature=0.3, timeout=timeout)
     if text is None:
         return None
     parsed = _extract_json(text)
