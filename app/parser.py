@@ -34,6 +34,14 @@ RE_PLAIN_TITLE = re.compile(r"^\s*(单选题?|多选题?|判断题?|简答题?|�
 RE_TYPE_TAG = re.compile(r"[（(]\s*(单选题?|多选题?|判断题?|简答题?|论述题?)\s*[,，]?[^)）]*[)）]")
 # 纯分节序号行：一 / 二 / 五，七（只有序号、不带标题文字）
 RE_ORDINAL = re.compile(r"^[一二三四五六七八九十]+(?:[，,、][一二三四五六七八九十]+)*$")
+# 题号 + 括号题型标签：1.(单选题, 2分) 题干… / 2.(多选题) 题干…
+RE_NUM_TAG_Q = re.compile(r"^\d+\s*[.．]\s*[（(]\s*(单选题?|多选题?|判断题?|简答题?|论述题?)\s*[,，]?[^)）]*[)）]\s*(.+)$")
+# 客观题答案行：正确答案：C / 答案：AB / 【答案】对 / 答案：对
+RE_ANSWER_ANY = re.compile(r"^(?:正确答案|答案|【答案】)\s*[：:]?\s*(.+?)\s*$")
+# 前言 / 说明段开头（不是题目）
+RE_PREFACE = re.compile(r"^(?:说明|备注|注|导语|前言|编者按|提示)\s*[：:]")
+# 题干以选项标号开头（选项没拆出来，串行进了题干）
+RE_STEM_OPT_PREFIX = re.compile(r"^[A-H]\s*[.、．]\s*\S")
 
 # 中文序号题干（论述卷库：一. / 二. / 三、 …）；答案段“第一，”为逗号，不会误匹配
 RE_CN_QUESTION = re.compile(r"^([一二三四五六七八九十]+)[.．、]\s*(.+)$")
@@ -155,15 +163,28 @@ def parse_paragraphs(ps: List[str]) -> Tuple[List[Dict], List[str]]:
             qtype = _section_type(line)
             continue
 
-        # 2.5) 题型标注行：33. (论述题, 30 分) → 收束上一题并按括号内文字定题型
+        # 2.5) 题号 + 括号题型标签的题干行：1.(单选题, 2分) 题干…
+        #      保留题干（旧逻辑会把整行连同题干一起丢弃），按括号内文字定题型
+        m_numtag = RE_NUM_TAG_Q.match(line)
+        if m_numtag:
+            close_current()
+            qtype = _section_type(m_numtag.group(1))
+            current = new_question(qtype, _clean_content(m_numtag.group(2)))
+            continue
+
+        # 2.5.1) 仅括号题型标签（无题号、无题干）：切题型后跳过
         m_tag = RE_TYPE_TAG.search(line)
-        if m_tag:
+        if m_tag and not RE_QUESTION.match(line):
             close_current()
             qtype = _section_type(m_tag.group(1))
             continue
 
         # 2.6) 纯分节序号行（一 / 二 / 五，七）→ 噪声，跳过
         if RE_ORDINAL.match(line):
+            continue
+
+        # 2.7) 前言 / 说明段（说明：… 备注：…）→ 不是题目，跳过
+        if RE_PREFACE.match(line):
             continue
 
         # 3) 主观题答案标记行：后续段落并入参考答案
@@ -227,8 +248,8 @@ def parse_paragraphs(ps: List[str]) -> Tuple[List[Dict], List[str]]:
             current = new_question(qtype, _clean_content(m_cn.group(2)))
             continue
 
-        # 6) 旧格式独立答案行
-        m_ans = RE_ANSWER.match(line)
+        # 6) 旧格式独立答案行（正确答案：/ 答案：/ 【答案】）
+        m_ans = RE_ANSWER_ANY.match(line)
         if m_ans and current is not None and current["type"] in ("single", "multi", "judge"):
             raw = m_ans.group(1)
             # 串行块的答案实际属于拆分前的第一题，回填到前一题
@@ -284,15 +305,14 @@ def parse_paragraphs(ps: List[str]) -> Tuple[List[Dict], List[str]]:
 
     close_current()
 
-    # 剔除文档标题残题：题型未定、无答案、无选项、短行且不含句末标点
+    # 剔除文档标题 / 前言残题：题型未定、无答案、无选项、且不含问号设问
     items = [
         it for it in items
         if not (
             it["type"] == "unknown"
             and not it["answer"]
             and not it["options"]
-            and len(it["content"].strip()) < 10
-            and not re.search(r"[？?。！!]", it["content"])
+            and not re.search(r"[？?]", it["content"])
         )
     ]
 

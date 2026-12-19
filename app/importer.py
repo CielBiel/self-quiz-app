@@ -12,6 +12,7 @@
 """
 import json
 import logging
+import re
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -23,6 +24,33 @@ logger = logging.getLogger("importer")
 # 后台 AI 复检并发数与单题超时（秒）
 REVIEW_WORKERS = 3
 REVIEW_TIMEOUT = 10.0
+
+# 题干以选项标号开头（选项没拆出来，串行进了题干）
+_RE_STEM_OPT = re.compile(r"^[A-H]\s*[.、．]\s*\S")
+# 题干只剩答案标记（题目正文与选项丢失）
+_RE_ONLY_ANSWER = re.compile(r"^\s*(?:正确答案|答案|【答案】)\s*[：:]?\s*[A-H对错正确错误]?\s*$")
+
+
+def _needs_review(raw: dict) -> bool:
+    """规则解析是否存疑：仅存疑题才交 AI 兜底规整，规则正常的题 AI 不动。"""
+    t = raw.get("type") or ""
+    stem = (raw.get("content") or "").strip()
+    if not stem:
+        return True
+    if t in ("", "unknown"):
+        return True
+    if t in ("single", "multi"):
+        if not raw.get("options"):
+            return True
+        if not (raw.get("answer") or "").strip():
+            return True
+        if _RE_STEM_OPT.match(stem):
+            return True
+        if _RE_ONLY_ANSWER.match(stem):
+            return True
+    if t == "judge" and not (raw.get("answer") or "").strip():
+        return True
+    return False
 
 
 def _parse_source(file_path: str):
@@ -56,6 +84,9 @@ def _review_one(raw: dict) -> dict:
         "issue": "",
         "ai_fixed": 0,
     }
+    # 规则解析正常的题不调用 AI，直接沿用规则结果，避免大片改写
+    if not _needs_review(raw):
+        return base
     if not llm_service.review_enabled():
         return base
     try:
