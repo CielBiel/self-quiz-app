@@ -804,6 +804,12 @@
           <button class="btn outline" onclick="goAdmin()">管理</button>
         </div>
       </div>
+      <div class="set-group" id="ai-admin-entry" style="display:none;">
+        <div class="set-row" style="cursor:pointer;" onclick="goAiAdmin()">
+          <div><div>AI 管理</div><div class="sub">配置 DeepSeek API Key、复检与批改开关</div></div>
+          <button class="btn outline">配置</button>
+        </div>
+      </div>
     </div>
     <input type="file" id="avatar-file" accept="image/jpeg,image/png" style="display:none" onchange="onAvatarPick()">
     <div class="menu-list">
@@ -894,6 +900,53 @@
       <div style="font-size:15px;font-weight:600;margin:22px 2px 12px;">资料申请（头像 / 昵称）</div>
       <div id="req-list"></div>
       <div id="req-empty" class="muted" style="text-align:center;padding:24px 0;display:none;">暂无待处理的资料申请</div>
+    </div>
+  </div>
+
+  <!-- ===== 管理员：AI 管理（DeepSeek 配置） ===== -->
+  <div class="view" id="view-ai-admin">
+    <div class="topbar" style="background:var(--card);color:var(--text);">
+      <div class="row">
+        <div class="back" onclick="goParent()">‹</div>
+        <div style="font-size:17px;font-weight:600;">AI 管理</div>
+      </div>
+    </div>
+    <div class="section">
+      <div class="card" style="margin-bottom:14px;">
+        <div id="ai-status" class="muted">正在加载配置…</div>
+      </div>
+      <div class="card">
+        <div class="field">
+          <label>DeepSeek API Key</label>
+          <input type="password" id="ai-api-key" placeholder="已配置，留空则不修改" autocomplete="off">
+          <div class="muted" style="margin-top:6px;" id="ai-key-mask"></div>
+        </div>
+        <div class="set-group" style="margin:0 -14px;">
+          <div class="set-row">
+            <div><div>题库 AI 复检</div><div class="sub">导入题目时由 AI 规整题干 / 选项 / 题型</div></div>
+            <div class="switch" id="ai-review-switch" onclick="toggleAiReview()"></div>
+          </div>
+          <div class="set-row">
+            <div><div>简答 AI 批改</div><div class="sub">提交作答后由 AI 评分并点评</div></div>
+            <div class="switch" id="ai-essay-switch" onclick="toggleAiEssay()"></div>
+          </div>
+        </div>
+        <div class="field">
+          <label>接口地址（高级，默认 https://api.deepseek.com）</label>
+          <input type="text" id="ai-base-url" placeholder="https://api.deepseek.com">
+        </div>
+        <div class="field">
+          <label>模型名（高级，默认 deepseek-chat）</label>
+          <input type="text" id="ai-model" placeholder="deepseek-chat">
+        </div>
+        <div class="field">
+          <label>超时时间（秒，5–120）</label>
+          <input type="number" id="ai-timeout" min="5" max="120" placeholder="20">
+        </div>
+        <button class="btn primary" onclick="saveAiConfig()">保存配置</button>
+        <div class="err" id="ai-msg" style="margin-top:10px;"></div>
+        <div class="muted" style="margin-top:10px;">关闭对应开关后，题库复检走规则解析、简答批改提示不可用，不影响现有刷题。</div>
+      </div>
     </div>
   </div>
 
@@ -3242,6 +3295,8 @@ async function loadProfile() {
     renderProfile(p);
     const adminEntry = document.getElementById("admin-entry");
     if (adminEntry) adminEntry.style.display = p.role === "admin" ? "" : "none";
+    const aiEntry = document.getElementById("ai-admin-entry");
+    if (aiEntry) aiEntry.style.display = p.role === "admin" ? "" : "none";
   } catch (e) { /* 拉取失败时保持占位 */ }
 }
 
@@ -3327,6 +3382,68 @@ async function submitNickname() {
 }
 
 function goSettings() { loadSettings(); go("view-settings"); }
+
+/* ================= 管理员：AI 管理（DeepSeek 配置） ================= */
+let aiCfg = { enabled_review: true, enabled_essay: true };
+
+async function goAiAdmin() {
+  go("view-ai-admin");
+  await loadAiConfig();
+}
+
+function syncAiSwitchUI() {
+  document.getElementById("ai-review-switch").classList.toggle("on", aiCfg.enabled_review);
+  document.getElementById("ai-essay-switch").classList.toggle("on", aiCfg.enabled_essay);
+}
+
+function toggleAiReview() { aiCfg.enabled_review = !aiCfg.enabled_review; syncAiSwitchUI(); }
+function toggleAiEssay() { aiCfg.enabled_essay = !aiCfg.enabled_essay; syncAiSwitchUI(); }
+
+async function loadAiConfig() {
+  const statusEl = document.getElementById("ai-status");
+  const maskEl = document.getElementById("ai-key-mask");
+  try {
+    const c = await api("/api/ai/config");
+    aiCfg.enabled_review = !!c.enabled_review;
+    aiCfg.enabled_essay = !!c.enabled_essay;
+    document.getElementById("ai-base-url").value = c.base_url || "";
+    document.getElementById("ai-model").value = c.model || "";
+    document.getElementById("ai-timeout").value = c.timeout || 20;
+    maskEl.textContent = c.has_key ? "已配置：" + c.api_key_masked : "尚未配置 API Key";
+    statusEl.textContent = c.has_key
+      ? `已接入 ${c.model}（${c.base_url}）`
+      : "尚未接入：请填写 API Key 后保存";
+    syncAiSwitchUI();
+  } catch (e) {
+    statusEl.textContent = "配置加载失败，请返回重试。";
+  }
+}
+
+async function saveAiConfig() {
+  const msg = document.getElementById("ai-msg");
+  const payload = {
+    api_key: document.getElementById("ai-api-key").value.trim(),
+    enabled_review: aiCfg.enabled_review,
+    enabled_essay: aiCfg.enabled_essay,
+    base_url: document.getElementById("ai-base-url").value.trim(),
+    model: document.getElementById("ai-model").value.trim(),
+    timeout: parseInt(document.getElementById("ai-timeout").value, 10),
+  };
+  try {
+    await api("/api/ai/config", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    msg.style.color = "var(--green)";
+    msg.textContent = "已保存";
+    await loadAiConfig();
+    document.getElementById("ai-api-key").value = "";
+  } catch (e) {
+    msg.style.color = "";
+    msg.textContent = (e && e.message) || "保存失败";
+  }
+}
 
 /* ================= 管理员：账号管理（全部账号查看 / 审批 / 删除） ================= */
 let userFilter = "all";   // all 全部 / pending 待审核 / active 已通过

@@ -104,6 +104,15 @@ class DeckSettingBody(BaseModel):
     value: str
 
 
+class AiConfigBody(BaseModel):
+    api_key: str = ""            # 空串表示不修改已有 Key
+    enabled_review: bool = True
+    enabled_essay: bool = True
+    base_url: str = ""
+    model: str = ""
+    timeout: int | None = None
+
+
 class OptionIn(BaseModel):
     label: str
     text: str
@@ -203,6 +212,68 @@ def require_admin(current: dict = Depends(auth.require_auth)) -> dict:
     if current["role"] != "admin":
         raise HTTPException(status_code=403, detail="仅管理员可操作")
     return current
+
+
+def _mask_api_key(key: str) -> str:
+    """掩码展示 API Key：保留前 3 位与后 4 位，不回显明文。"""
+    k = (key or "").strip()
+    if not k:
+        return ""
+    if len(k) <= 6:
+        return "••••"
+    return f"{k[:3]}••••{k[-4:]}"
+
+
+def _ai_on(value) -> bool:
+    return str(value) in ("1", "true", "True", "on", "yes")
+
+
+# ---------- 全局 AI（DeepSeek）配置：仅管理员 ----------
+@app.get("/api/ai/config", dependencies=[Depends(require_admin)])
+def get_ai_config(admin: dict = Depends(require_admin)):
+    """读取当前 AI 配置；Key 仅返回掩码，不下发明文。"""
+    llm_service.refresh_config_from_db()
+    cfg = llm_service.get_config()
+    return {
+        "has_key": bool(cfg["api_key"].strip()),
+        "api_key_masked": _mask_api_key(cfg["api_key"]),
+        "enabled_review": _ai_on(cfg["enabled_review"]),
+        "enabled_essay": _ai_on(cfg["enabled_essay"]),
+        "base_url": cfg["base_url"],
+        "model": cfg["model"],
+        "timeout": int(float(cfg["timeout"] or 20)),
+    }
+
+
+@app.put("/api/ai/config", dependencies=[Depends(require_admin)])
+def save_ai_config(body: AiConfigBody, admin: dict = Depends(require_admin)):
+    """保存 AI 配置；api_key 留空表示不修改已有 Key。保存后热刷新服务层。"""
+    conn = database.get_conn()
+
+    def upsert(key: str, value) -> None:
+        conn.execute(
+            """
+            INSERT INTO ai_config(key, value) VALUES(?, ?)
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value
+            """,
+            (key, str(value)),
+        )
+
+    if body.api_key.strip():
+        upsert("api_key", body.api_key.strip())
+    upsert("enabled_review", "1" if body.enabled_review else "0")
+    upsert("enabled_essay", "1" if body.enabled_essay else "0")
+    if body.base_url.strip():
+        upsert("base_url", body.base_url.strip().rstrip("/"))
+    if body.model.strip():
+        upsert("model", body.model.strip())
+    if body.timeout is not None:
+        upsert("timeout", max(5, min(120, int(body.timeout))))
+    conn.commit()
+    conn.close()
+
+    llm_service.refresh_config_from_db()
+    return {"ok": True}
 
 
 # ---------- 题库 ----------
