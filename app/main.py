@@ -98,6 +98,11 @@ class DeckRenameBody(BaseModel):
     name: str
 
 
+class DeckSettingBody(BaseModel):
+    key: str
+    value: str
+
+
 class OptionIn(BaseModel):
     label: str
     text: str
@@ -557,6 +562,58 @@ def deck_stats(deck_id: int, current: dict = Depends(auth.require_auth)):
 def reset_deck(deck_id: int, user_id: int):
     """重置当前用户在本套题的作答记录（清对错/次数/错题标记，保留收藏）。"""
     return answer_service.reset_deck_records(deck_id, user_id)
+
+
+# 题库练习设置：按题库独立保存；键白名单与缺省值
+DECK_SETTING_KEYS = {"auto_next", "shuffle_options", "sound", "wrong_remove_streak"}
+DECK_SETTING_DEFAULTS = {"auto_next": "1", "shuffle_options": "1", "sound": "0", "wrong_remove_streak": "3"}
+
+
+@app.get("/api/decks/{deck_id}/settings", dependencies=[Depends(auth.require_auth)])
+def get_deck_settings(deck_id: int, current: dict = Depends(auth.require_auth)):
+    """读取某题库的练习设置（本人或好友公开题库可读），缺省项给默认值。"""
+    conn = database.get_conn()
+    deck = _readable_deck(conn, deck_id, current["id"])
+    if not deck:
+        conn.close()
+        raise HTTPException(status_code=404, detail="题库不存在")
+    rows = conn.execute(
+        "SELECT key, value FROM deck_settings WHERE deck_id=?", (deck_id,)
+    ).fetchall()
+    conn.close()
+    data = dict(DECK_SETTING_DEFAULTS)
+    for r in rows:
+        data[r["key"]] = r["value"]
+    return data
+
+
+@app.put("/api/decks/{deck_id}/settings", dependencies=[Depends(auth.require_auth)])
+def save_deck_setting(deck_id: int, body: DeckSettingBody, current: dict = Depends(auth.require_auth)):
+    """写入某题库的练习设置，仅题库主人可改。"""
+    if body.key not in DECK_SETTING_KEYS:
+        raise HTTPException(status_code=400, detail="不支持的设置项")
+    conn = database.get_conn()
+    deck = _owned_deck(conn, deck_id, current["id"])
+    if not deck:
+        conn.close()
+        raise HTTPException(status_code=404, detail="题库不存在")
+    value = body.value
+    if body.key == "wrong_remove_streak":
+        try:
+            n = int(str(value).strip())
+        except (TypeError, ValueError):
+            n = 3
+        value = str(max(0, min(10, n)))
+    conn.execute(
+        """
+        INSERT INTO deck_settings(deck_id, key, value) VALUES(?, ?, ?)
+        ON CONFLICT(deck_id, key) DO UPDATE SET value=excluded.value
+        """,
+        (deck_id, body.key, value),
+    )
+    conn.commit()
+    conn.close()
+    return {"ok": True}
 
 
 # ---------- 设置 ----------

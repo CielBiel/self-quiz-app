@@ -44,6 +44,8 @@
   .topbar{background:var(--primary);color:#fff;padding:18px 16px;}
   .topbar .row{display:flex;align-items:center;gap:10px;}
   .back{font-size:24px;width:34px;cursor:pointer;}
+  .deck-setting-btn{width:34px;height:34px;display:flex;align-items:center;justify-content:center;background:none;border:none;color:var(--text);cursor:pointer;border-radius:10px;}
+  .deck-setting-btn:active{background:var(--primary-soft);}
   .search{flex:1;background:var(--card);border-radius:12px;height:42px;display:flex;align-items:center;padding:0 14px;color:#9ca3af;font-size:14px;}
   .h1{font-size:20px;font-weight:700;padding:18px 16px 0;}
   .section{margin:16px;}
@@ -476,7 +478,10 @@
     <div class="topbar" style="background:var(--card);color:var(--text);">
       <div class="row">
         <div class="back" onclick="goHome()">‹</div>
-        <div style="font-size:17px;font-weight:600;" id="deck-title">题库</div>
+        <div style="font-size:17px;font-weight:600;flex:1;" id="deck-title">题库</div>
+        <button class="deck-setting-btn" id="deck-setting-btn" onclick="openDeckSettings()" title="练习设置" aria-label="练习设置">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="20" height="20"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        </button>
       </div>
     </div>
     <div class="section" id="resume-box" style="display:none;">
@@ -502,7 +507,7 @@
       <div class="row">
         <div class="back" onclick="goDeck()">‹</div>
         <div class="quiz-tabs" style="padding:0;">
-          <div class="tab on" data-vm="answer" onclick="switchTab('answer')">答题</div><div class="tab" data-vm="review" onclick="switchTab('review')">背题</div><div class="tab" onclick="alert('语音功能待完善')">语音</div>
+          <div class="tab on" data-vm="answer" onclick="switchTab('answer')">答题</div><div class="tab" data-vm="review" onclick="switchTab('review')">背题</div>
         </div>
       </div>
     </div>
@@ -706,19 +711,6 @@
       <div class="row">
         <div class="back" onclick="goProfile()">‹</div>
         <div style="font-size:17px;font-weight:600;">设置</div>
-      </div>
-    </div>
-    <div class="set-group">
-      <div class="set-row">答对自动跳到下一题<div class="switch on" id="sw-autonext" onclick="toggleAutoNext()"></div></div>
-      <div class="set-row">选项乱序<div class="switch on" id="sw-shuffle" onclick="toggleShuffle()"></div></div>
-      <div class="set-row">答题音效<div class="switch" id="sw-sound" onclick="toggleSound()"></div></div>
-      <div class="set-row">
-        <div><div>连续做对几次，自动移出错题</div><div class="sub">0 表示答对也不移除</div></div>
-        <div class="stepper">
-          <button onclick="stepWrongStreak(-1)">−</button>
-          <span class="num" id="wrong-streak-num">3</span>
-          <button onclick="stepWrongStreak(1)">＋</button>
-        </div>
       </div>
     </div>
     <div class="set-group">
@@ -983,6 +975,27 @@
     <div class="rename-actions">
       <button type="button" class="cancel" id="rename-cancel">取消</button>
       <button type="button" class="ok" id="rename-ok">保存</button>
+    </div>
+  </div>
+</div>
+
+<!-- 题库练习设置弹窗：自动跳题 / 乱序 / 音效 / 连续答对移出错题，按题库独立保存 -->
+<div class="rename-mask" id="deck-settings-mask">
+  <div class="rename-dialog">
+    <h3>练习设置</h3>
+    <div class="set-row">答对自动跳到下一题<div class="switch on" id="ds-autonext" onclick="toggleAutoNext()"></div></div>
+    <div class="set-row">选项乱序<div class="switch on" id="ds-shuffle" onclick="toggleShuffle()"></div></div>
+    <div class="set-row">答题音效<div class="switch" id="ds-sound" onclick="toggleSound()"></div></div>
+    <div class="set-row">
+      <div><div>连续做对几次，自动移出错题</div><div class="sub">0 表示答对也不移除</div></div>
+      <div class="stepper">
+        <button onclick="stepWrongStreak(-1)">−</button>
+        <span class="num" id="ds-wrong-num">3</span>
+        <button onclick="stepWrongStreak(1)">＋</button>
+      </div>
+    </div>
+    <div class="rename-actions">
+      <button type="button" class="ok" onclick="closeDeckSettings()">完成</button>
     </div>
   </div>
 </div>
@@ -1535,14 +1548,14 @@ async function openDeck(id, name, isOwner = true) {
   document.getElementById("deck-title").textContent = name;
   applyDeckPermission();
   go("view-deck");
-  await loadDeckStats();
+  await Promise.all([loadDeckStats(), loadDeckSettings()]);
   refreshResumeBox();
 }
 
 /* 按当前题库归属，显隐仅 owner 可用的入口（录题、模拟考试）；好友题库隐藏 */
 function applyDeckPermission() {
   const owner = !!state.isOwner;
-  ["f-exam", "f-add"].forEach(id => {
+  ["f-exam", "f-add", "deck-setting-btn"].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.style.display = owner ? "" : "none";
   });
@@ -2389,12 +2402,6 @@ function applyFontSize() {
 
 /* 同步设置页控件的勾选/选中样式到当前状态 */
 function syncSettingUI() {
-  const autonext = document.getElementById("sw-autonext");
-  if (autonext) autonext.classList.toggle("on", state.autoNext);
-  const shuffle = document.getElementById("sw-shuffle");
-  if (shuffle) shuffle.classList.toggle("on", state.shuffleOptions);
-  const sound = document.getElementById("sw-sound");
-  if (sound) sound.classList.toggle("on", state.soundOn);
   document.querySelectorAll("#seg-theme span").forEach(el =>
     el.classList.toggle("on", el.dataset.theme === state.theme));
   document.querySelectorAll("#seg-fs span").forEach(el =>
@@ -2409,6 +2416,18 @@ function syncSettingUI() {
     const el = document.getElementById(id);
     if (el) el.classList.toggle("on", !!state.privacy[key]);
   });
+}
+
+/* 回填题库练习设置弹窗的开关与阈值（状态来自 state） */
+function syncDeckSettingUI() {
+  const an = document.getElementById("ds-autonext");
+  if (an) an.classList.toggle("on", state.autoNext);
+  const sh = document.getElementById("ds-shuffle");
+  if (sh) sh.classList.toggle("on", state.shuffleOptions);
+  const sd = document.getElementById("ds-sound");
+  if (sd) sd.classList.toggle("on", state.soundOn);
+  const ws = document.getElementById("ds-wrong-num");
+  if (ws) ws.textContent = state.wrongStreak;
 }
 
 // 切换隐私公开开关并落库
@@ -2431,13 +2450,6 @@ async function loadSettings() {
   if (nameEl) nameEl.textContent = state.nickname || state.username || "-";
   try {
     const s = await api("/api/settings");
-    const n = parseInt(s.wrong_remove_streak, 10);
-    state.wrongStreak = Number.isNaN(n) ? 3 : Math.max(0, Math.min(10, n));
-    document.getElementById("wrong-streak-num").textContent = state.wrongStreak;
-    // 行为开关：未存过时默认开启（"0" 视为关闭）
-    state.autoNext = s.auto_next !== "0";
-    state.shuffleOptions = s.shuffle_options !== "0";
-    state.soundOn = s.sound === "1";  // 未设置时默认关闭
     // 主题与字号：非法值回退默认
     state.theme = ["day", "night", "eyebrow"].includes(s.theme) ? s.theme : "day";
     state.fontSize = ["sm", "md", "lg"].includes(s.font_size) ? s.font_size : "md";
@@ -2454,23 +2466,55 @@ async function loadSettings() {
   } catch (e) { /* 拉取失败时保持本地兜底默认 */ }
 }
 
+/* 拉取当前题库的练习设置并回填弹窗 */
+async function loadDeckSettings() {
+  if (!state.deckId) return;
+  try {
+    const s = await api(`/api/decks/${state.deckId}/settings`);
+    const n = parseInt(s.wrong_remove_streak, 10);
+    state.wrongStreak = Number.isNaN(n) ? 3 : Math.max(0, Math.min(10, n));
+    state.autoNext = s.auto_next !== "0";
+    state.shuffleOptions = s.shuffle_options !== "0";
+    state.soundOn = s.sound === "1";
+    syncDeckSettingUI();
+  } catch (e) { /* 拉取失败时保持本地兜底默认 */ }
+}
+
+/* 写入当前题库的单个练习设置项 */
+function saveDeckSetting(key, value) {
+  if (!state.deckId) return;
+  api(`/api/decks/${state.deckId}/settings`, {
+    method: "PUT", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ key, value: String(value) })
+  });
+}
+
+function openDeckSettings() {
+  syncDeckSettingUI();
+  document.getElementById("deck-settings-mask").classList.add("show");
+}
+
+function closeDeckSettings() {
+  document.getElementById("deck-settings-mask").classList.remove("show");
+}
+
 /* ===== 设置项切换 ===== */
 function toggleAutoNext() {
   state.autoNext = !state.autoNext;
-  saveSetting("auto_next", state.autoNext ? "1" : "0");
-  syncSettingUI();
+  saveDeckSetting("auto_next", state.autoNext ? "1" : "0");
+  syncDeckSettingUI();
 }
 
 function toggleShuffle() {
   state.shuffleOptions = !state.shuffleOptions;
-  saveSetting("shuffle_options", state.shuffleOptions ? "1" : "0");
-  syncSettingUI();
+  saveDeckSetting("shuffle_options", state.shuffleOptions ? "1" : "0");
+  syncDeckSettingUI();
 }
 
 function toggleSound() {
   state.soundOn = !state.soundOn;
-  saveSetting("sound", state.soundOn ? "1" : "0");
-  syncSettingUI();
+  saveDeckSetting("sound", state.soundOn ? "1" : "0");
+  syncDeckSettingUI();
   if (state.soundOn) playCorrect();  // 打开时试听一声提示音
 }
 
@@ -2509,11 +2553,9 @@ function logout() {
 function stepWrongStreak(delta) {
   const n = Math.max(0, Math.min(10, state.wrongStreak + delta));
   state.wrongStreak = n;
-  document.getElementById("wrong-streak-num").textContent = n;
-  api("/api/settings", {
-    method: "PUT", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ key: "wrong_remove_streak", value: String(n) })
-  });
+  const ws = document.getElementById("ds-wrong-num");
+  if (ws) ws.textContent = n;
+  saveDeckSetting("wrong_remove_streak", n);
 }
 
 /* 修改登录密码：前端先校验非空、长度、两次一致、新旧不同，再调用后端改密接口 */

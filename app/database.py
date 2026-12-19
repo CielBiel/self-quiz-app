@@ -165,6 +165,18 @@ def init_db() -> None:
         """
     )
 
+    # 题库练习设置表：按题库独立保存自动跳题/乱序/音效/连续答对移出错题阈值，(deck_id, key) 唯一
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS deck_settings (
+            deck_id INTEGER NOT NULL REFERENCES decks(id) ON DELETE CASCADE,
+            key     TEXT NOT NULL,
+            value   TEXT,
+            PRIMARY KEY (deck_id, key)
+        )
+        """
+    )
+
     # ---- 旧库兼容迁移：老库 users 表没有 status 列时补齐，老账号默认已审核通过 ----
     user_cols = {row["name"] for row in cur.execute("PRAGMA table_info(users)").fetchall()}
     if "status" not in user_cols:

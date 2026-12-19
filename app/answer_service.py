@@ -39,14 +39,14 @@ def grade(qtype: str, user_answer: str, correct_answer: str):
     return user == correct
 
 
-def _wrong_remove_threshold(conn, owner_id: int) -> int:
+def _deck_wrong_threshold(conn, deck_id: int) -> int:
     """
-    读取当前账号“连续答对几次后自动移出错题本”的阈值。
-    存 settings 表键 wrong_remove_streak；0 表示答对也不移除。非法值回退默认 3，钳制在 0~10。
+    读取当前题库“连续答对几次后自动移出错题本”的阈值。
+    存 deck_settings 键 wrong_remove_streak；0 表示答对也不移除。非法值回退默认 3，钳制在 0~10。
     """
     row = conn.execute(
-        "SELECT value FROM settings WHERE key='wrong_remove_streak' AND owner_id=?",
-        (owner_id,),
+        "SELECT value FROM deck_settings WHERE deck_id=? AND key='wrong_remove_streak'",
+        (deck_id,),
     ).fetchone()
     raw = row["value"] if row else "3"
     try:
@@ -63,7 +63,7 @@ def record_answer(question_id: int, user_answer: str, user_id: int) -> dict:
     :return: 判分结果与最新统计
     """
     conn = database.get_conn()
-    q = conn.execute("SELECT type, answer FROM questions WHERE id=?", (question_id,)).fetchone()
+    q = conn.execute("SELECT type, answer, deck_id FROM questions WHERE id=?", (question_id,)).fetchone()
     if not q:
         conn.close()
         raise ValueError("题目不存在")
@@ -80,7 +80,7 @@ def record_answer(question_id: int, user_answer: str, user_id: int) -> dict:
     streak_old = row["streak"] if row else 0
     is_wrong_old = row["is_wrong"] if row else 0
 
-    threshold = _wrong_remove_threshold(conn, user_id)
+    threshold = _deck_wrong_threshold(conn, q["deck_id"])
     removed = False  # 本次作答是否把该题移出错题本
 
     if correct is True:
