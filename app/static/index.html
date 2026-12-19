@@ -55,9 +55,7 @@
   .btn.primary{background:var(--primary);color:#fff;}
   .btn.ghost{background:var(--soft);color:var(--primary);}
   .btn.outline{background:var(--card);color:var(--primary);border:1.5px solid var(--primary);}
-  /* 返回拦截提示浮层：底部居中，淡入淡出 */
-  .guard-toast{position:fixed;left:50%;bottom:120px;transform:translateX(-50%) translateY(16px);background:rgba(31,41,55,.92);color:#fff;padding:12px 20px;border-radius:12px;font-size:14px;opacity:0;pointer-events:none;transition:opacity .25s,transform .25s;z-index:999;max-width:80%;text-align:center;}
-  .guard-toast.show{opacity:1;transform:translateX(-50%) translateY(0);}
+
 
   /* ===== 登录页 ===== */
   #view-login .box{padding:60px 24px;}
@@ -1022,8 +1020,6 @@
     </div>
   </div>
 
-<!-- 返回拦截提示浮层 -->
-<div class="guard-toast" id="guard-toast"></div>
 
 <!-- 重命名题库弹窗 -->
 <div class="rename-mask" id="rename-mask">
@@ -1104,9 +1100,6 @@ const state = {
   stats: null,     // 错题/收藏数量统计
   sessionResults: {},  // 本轮作答覆盖层：{题目id: 'correct'|'wrong'}，仅用于答题卡本轮上色，不写后端
   answers: {},         // 本轮每题作答记录：{题目id: {answer, correct, times, accuracy, streak, is_wrong}}，用于切题回来恢复结果并锁定
-  guardArmed: false,    // 首页双击退出：是否处于“再按一次退出”的待确认状态
-  guardTime: 0,         // 第一次返回的时间戳，用于 3 秒窗口判断超时复位
-  guardToastTimer: null, // 提示浮层自动隐藏定时器
   navStack: ["view-home"], // 内部逐级导航栈：与浏览器历史对齐，栈顶为当前视图
   privacy: {},          // 隐私公开开关 {key: "1"/"0"}，缺省视为关闭
   otherId: null,        // 当前正在查看的他人主页 id
@@ -1181,35 +1174,16 @@ async function api(path, options = {}) {
   return resp.json();
 }
 
-/* ================= 视图切换 ================= */
-/* 当前是否处于需要拦截系统返回的页面：练习答题页 / 考试答题页 */
-/* ================= 逐级返回导航 ================= */
-/* 各视图的上一级视图：系统返回时逐级回退；未列出的视图不参与逐级导航 */
-const NAV_PARENT = {
-  "view-decks": "view-home",
-  "view-exams": "view-home",
-  "view-friends": "view-home",
-  "view-deck": "view-decks",
-  "view-quiz": "view-deck",
-  "view-sheet": "view-quiz",
-  "view-edit": "view-quiz",
-  "view-wrong": "view-deck",
-  "view-category": "view-deck",
-  "view-chop": "view-deck",
-  "view-profile": "view-home",
-  "view-settings": "view-profile",
-  "view-user-profile": "view-friends",
-  "view-admin": "view-profile",
-  "view-import": "view-home",
-  "view-new-deck": "view-home",
-  "view-add-question": "view-deck",
-  "view-exam-setup": "view-deck",
-  "view-exam-quiz": "view-exam-setup",
-  "view-exam-sheet": "view-exam-quiz",
-  "view-exam-result": "view-exam-sheet"
-};
+/* ================= 逐级返回导航（纯 LIFO 访问栈） ================= */
+/* 栈底固定为首页，栈顶为当前视图；每次前进压栈，返回弹栈，严格后进先出。
+   例：前进 1→2→3→4→5→6，返回 6→5→4→3→2→1；
+       前进 1→3→5→6，返回 6→5→3→1。
+   页面内 ‹ 按钮与系统返回键统一走同一条弹栈路径，避免两套记录错位。 */
 
-/* 底部导航常驻的主标签页 */
+/* 独立视图：登录页等，不参与逐级回退，返回时不干预访问栈 */
+const STANDALONE_VIEWS = ["view-login"];
+
+/* 底部导航常驻主标签；同样入栈，仅在底部导航高亮 */
 const MAIN_TABS = ["view-home", "view-decks", "view-exams", "view-friends", "view-profile"];
 
 /* 当前处于激活态的视图 id */
@@ -1218,7 +1192,7 @@ function currentView() {
   return el ? el.id : "";
 }
 
-/* 仅切换激活视图并同步底部导航，不改动历史栈 */
+/* 仅切换激活视图并同步底部导航，不改动访问栈 */
 function showView(id) {
   document.querySelectorAll(".view").forEach(v => v.classList.remove("active"));
   document.getElementById(id).classList.add("active");
@@ -1226,26 +1200,31 @@ function showView(id) {
   syncBottomNav();
 }
 
+/* 前进：把目标视图压入访问栈；目标已在栈中则后退到该位置（去重，不重复入栈） */
 function go(id) {
   const was = currentView();
-  showView(id);
-  state.guardArmed = false;
+  if (was === id) return; // 同页切换（如翻题仍在答题页）不污染栈
 
-  // 主标签页：栈底首页、栈顶当前标签；同级切换替换历史，不压可逐级回退的栈
-  if (MAIN_TABS.includes(id)) {
-    state.navStack = id === "view-home" ? ["view-home"] : ["view-home", id];
+  // 登录 / 退出登录：回到独立根，重置访问栈
+  if (STANDALONE_VIEWS.includes(id)) {
+    state.navStack = [id];
+    showView(id);
     history.replaceState({ nav: id }, "");
     return;
   }
-  // 子级前进：仅当从直接父级进入才压一条历史，供系统返回逐级回退
-  if (NAV_PARENT[id] === was) {
-    state.navStack.push(id);
-    history.pushState({ nav: id }, "");
-  } else {
-    // 兜底直达：对齐为单链，避免历史栈错位导致一次返回跳多层
-    state.navStack = [id];
-    history.replaceState({ nav: id }, "");
+
+  const existing = state.navStack.indexOf(id);
+  if (existing >= 0) {
+    // 目标已在历史路径上：后退到它，交 popstate 逐级弹栈渲染，不新增重复条目
+    const backSteps = state.navStack.length - 1 - existing;
+    showView(id); // 先立即渲染，避免等待浏览器历史回退
+    if (backSteps > 0) history.go(-backSteps);
+    return;
   }
+
+  state.navStack.push(id);
+  showView(id);
+  history.pushState({ nav: id }, "");
 }
 
 /* 同步底部导航：主标签页显示并高亮，子页面隐藏 */
@@ -1268,40 +1247,29 @@ function goTab(id) {
   return goHome();
 }
 
-/* 弹出底部提示浮层，1.8 秒后自动隐藏 */
-function showGuardToast(msg) {
-  const t = document.getElementById("guard-toast");
-  t.textContent = msg;
-  t.classList.add("show");
-  clearTimeout(state.guardToastTimer);
-  state.guardToastTimer = setTimeout(() => t.classList.remove("show"), 1800);
-}
-
-/* 逐级返回：弹一级内部栈回到上一级视图；退出考试答题页时清理计时器 */
+/* 逐级返回：弹出栈顶一层；考试答题页退出时清理计时器。
+   只触发浏览器后退，实际弹栈与渲染统一由 popstate 完成，避免双弹。 */
 function goParent() {
   const cur = currentView();
   if (cur === "view-exam-quiz" && exam.timerId) {
     clearInterval(exam.timerId);
     exam.timerId = null;
   }
-  if (state.navStack.length > 1) state.navStack.pop();
-  const parent = state.navStack[state.navStack.length - 1] || NAV_PARENT[cur];
-  if (parent) showView(parent);
+  if (state.navStack.length > 1) {
+    history.back();
+  }
+  // 栈底（首页/登录）：不占位、不提示，交给浏览器后退离开站点
 }
 
-/* 监听系统/浏览器返回：栈内逐级回退；根页面（首页）放行离开站点，不弹提示 */
+/* 系统/浏览器返回：栈内逐级弹栈；根页面放行离开，不干预 */
 function onNavPopState() {
   const cur = currentView();
-  // 登录页等未纳入层级的视图：不干预历史
-  if (cur !== "view-home" && !NAV_PARENT[cur] && !MAIN_TABS.includes(cur)) return;
+  if (STANDALONE_VIEWS.includes(cur)) return;
 
-  // 栈内还有上一级：弹一级渲染，不再补位压栈，避免历史冗余跳层
   if (state.navStack.length > 1) {
     state.navStack.pop();
     showView(state.navStack[state.navStack.length - 1]);
-    return;
   }
-  // 根页面：不占位、不提示，交给浏览器后退离开站点
 }
 window.addEventListener("popstate", onNavPopState);
 
