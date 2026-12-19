@@ -305,6 +305,7 @@
   .setup-row .t{flex:1;font-size:15px;}
   .setup-row .t .sub{font-size:12px;color:var(--sub);}
   .setup-row input{width:64px;height:38px;border:1.5px solid var(--line);border-radius:10px;text-align:center;font-size:15px;background:var(--card);}
+  .setup-row input:disabled{background:var(--bg);color:var(--sub);border-style:dashed;opacity:.6;cursor:not-allowed;}
   .exam-timer{font-weight:700;color:var(--primary);}
   .exam-timer.warn{color:var(--red);}
   .exam-progress{font-size:13px;color:var(--sub);}
@@ -3366,12 +3367,19 @@ async function openExamSetup() {
     all.forEach(q => { if (counts[q.type] !== undefined) counts[q.type]++; });
     exam.stock = counts;
 
-    document.getElementById("exam-type-rows").innerHTML = EXAM_TYPES.map(t => `
+    document.getElementById("exam-type-rows").innerHTML = EXAM_TYPES.map(t => {
+      const stock = counts[t.key] || 0;
+      const empty = stock === 0;
+      // 库存为 0：抽题数与分值置 0 并禁用；库存有题不足 10 道时默认抽满库存
+      const qty = empty ? 0 : Math.min(10, stock);
+      const lock = empty ? "disabled" : "";
+      return `
       <div class="setup-row">
-        <div class="t">${t.label}<div class="sub">库存 ${counts[t.key]} 道</div></div>
-        <input type="number" min="0" max="${counts[t.key]}" value="10" data-count="${t.key}" oninput="updateExamSummary()">
-        <input type="number" min="0" step="0.5" value="1" data-score="${t.key}" oninput="updateExamSummary()">
-      </div>`).join("");
+        <div class="t">${t.label}<div class="sub">库存 ${stock} 道</div></div>
+        <input type="number" min="0" max="${stock}" value="${qty}" ${lock} data-count="${t.key}" oninput="updateExamSummary()">
+        <input type="number" min="0" step="0.5" value="${empty ? 0 : 1}" ${lock} data-score="${t.key}" oninput="updateExamSummary()">
+      </div>`;
+    }).join("");
     updateExamSummary();
     go("view-exam-setup");
   } catch (e) {
@@ -3384,7 +3392,8 @@ async function openExamSetup() {
 function updateExamSummary() {
   let totalQ = 0, totalS = 0;
   EXAM_TYPES.forEach(t => {
-    const c = Number(document.querySelector(`[data-count="${t.key}"]`).value) || 0;
+    const stock = exam.stock[t.key] || 0;
+    const c = Math.min(Number(document.querySelector(`[data-count="${t.key}"]`).value) || 0, stock);
     const s = Number(document.querySelector(`[data-score="${t.key}"]`).value) || 0;
     totalQ += c; totalS += c * s;
   });
