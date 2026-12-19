@@ -6,8 +6,11 @@ DeepSeek 大模型服务层（OpenAI 兼容接口）。
 1. 题库复检：规则解析后规整题干 / 选项 / 题型；客观题答案与对错以源文件为准，AI 不改答案。
 2. 简答 / 论述批改：给出百分制分数、得分要点、遗漏点与评语，结果当场展示、不入库。
 
-配置全部走环境变量，密钥不写进仓库：
-  DEEPSEEK_API_KEY    密钥；未配置时自动降级（复检跳过、批改返回不可用）
+配置来源优先级：数据库 ai_config 表 > 环境变量 > 默认值；页面保存后调用
+refresh_config_from_db() 热生效，无需重启服务。密钥不写进仓库。
+
+环境变量兜底：
+  DEEPSEEK_API_KEY    密钥
   DEEPSEEK_BASE_URL   接口根地址，默认 https://api.deepseek.com
   DEEPSEEK_MODEL      模型名，默认 deepseek-chat
   DEEPSEEK_TIMEOUT    单次调用超时秒数，默认 20
@@ -23,6 +26,18 @@ import urllib.request
 from pathlib import Path
 
 logger = logging.getLogger("llm_service")
+
+DEFAULTS = {
+    "api_key": "",
+    "base_url": "https://api.deepseek.com",
+    "model": "deepseek-chat",
+    "timeout": "20",
+    "enabled_review": "1",   # 题库 AI 复检开关
+    "enabled_essay": "1",    # 简答 AI 批改开关
+}
+
+# 内存配置；refresh_config_from_db() 从数据库覆盖
+_cfg = dict(DEFAULTS)
 
 
 def _load_dotenv() -> None:
@@ -43,35 +58,78 @@ def _load_dotenv() -> None:
 
 _load_dotenv()
 
-# 题型内部编码 → 中文说明（供模型理解）
-TYPE_CN = {
-    "single": "单选题",
-    "multi": "多选题",
-    "judge": "判断题",
-    "blank": "填空题",
-    "calc": "计算题",
-    "essay": "简答题/论述题",
-}
+
+def _init_from_env() -> None:
+    """用环境变量初始化内存配置（数据库未配置时兜底）。"""
+    _cfg["api_key"] = os.environ.get("DEEPSEEK_API_KEY", "").strip()
+    _cfg["base_url"] = os.environ.get("DEEPSEEK_BASE_URL", DEFAULTS["base_url"]).rstrip("/")
+    _cfg["model"] = os.environ.get("DEEPSEEK_MODEL", DEFAULTS["model"])
+    _cfg["timeout"] = os.environ.get("DEEPSEEK_TIMEOUT", DEFAULTS["timeout"])
+
+
+_init_from_env()
+
+
+def refresh_config_from_db() -> None:
+    """从数据库 ai_config 读取全局配置覆盖内存；DB 空值/缺失保留现有值。"""
+    try:
+        from . import database  # 延迟导入，避免循环依赖
+        conn = database.get_conn()
+        rows = conn.execute("SELECT key, value FROM ai_config").fetchall()
+        conn.close()
+    except Exception as exc:
+        logger.warning("读取 AI 配置失败：%s", exc)
+        return
+    for r in rows:
+        k, v = r["key"], r["value"]
+        if k not in _cfg:
+            continue
+        if v is None or v == "":
+            continue
+        _cfg[k] = v
+
+
+def _on(value) -> bool:
+    return str(value) in ("1", "true", "True", "on", "yes")
+
+
+def api_key() -> str:
+    return _cfg["api_key"].strip()
 
 
 def _base_url() -> str:
-    return os.environ.get("DEEPSEEK_BASE_URL", "https://api.deepseek.com").rstrip("/")
+    return _cfg["base_url"].rstrip("/")
 
 
 def _model() -> str:
-    return os.environ.get("DEEPSEEK_MODEL", "deepseek-chat")
+    return _cfg["model"]
 
 
 def _timeout() -> float:
     try:
-        return float(os.environ.get("DEEPSEEK_TIMEOUT", "20"))
-    except ValueError:
+        return float(_cfg["timeout"])
+    except (TypeError, ValueError):
         return 20.0
 
 
 def enabled() -> bool:
-    """是否已配置可用的 API Key。"""
-    return bool(os.environ.get("DEEPSEEK_API_KEY", "").strip())
+    """是否已配置可用 API Key（兼容旧调用）。"""
+    return bool(api_key())
+
+
+def review_enabled() -> bool:
+    """题库 AI 复检是否可用：已配 Key 且复检开关开启。"""
+    return bool(api_key()) and _on(_cfg["enabled_review"])
+
+
+def essay_enabled() -> bool:
+    """简答 AI 批改是否可用：已配 Key 且批改开关开启。"""
+    return bool(api_key()) and _on(_cfg["enabled_essay"])
+
+
+def get_config() -> dict:
+    """返回当前配置快照（含明文 Key，仅供后端内部使用，勿直接下发前端）。"""
+    return dict(_cfg)
 
 
 def _extract_json(text: str) -> dict:
@@ -79,10 +137,8 @@ def _extract_json(text: str) -> dict:
     if not text:
         return {}
     text = text.strip()
-    # 去掉 ```json ... ``` 包裹
     if "```" in text:
         text = re.sub(r"```(?:json)?", "", text)
-    # 截取首个 { 到最后一个 }
     start = text.find("{")
     end = text.rfind("}")
     if start == -1 or end == -1 or end <= start:
@@ -97,7 +153,6 @@ def _chat(messages: list, temperature: float = 0.2) -> str:
     """调用 chat/completions，返回模型文本；任何异常返回 None。"""
     if not enabled():
         return None
-    api_key = os.environ["DEEPSEEK_API_KEY"].strip()
     payload = {
         "model": _model(),
         "messages": messages,
@@ -109,7 +164,7 @@ def _chat(messages: list, temperature: float = 0.2) -> str:
         data=json.dumps(payload).encode("utf-8"),
         headers={
             "Content-Type": "application/json",
-            "Authorization": f"Bearer {api_key}",
+            "Authorization": f"Bearer {api_key()}",
         },
         method="POST",
     )
@@ -151,10 +206,12 @@ _REVIEW_USER_TMPL = """待校对题目（JSON）：
 
 def review_question(raw: dict) -> dict:
     """
-    复检单道题，返回规整后的 dict；AI 不可用或解析失败返回 None。
+    复检单道题，返回规整后的 dict；AI 不可用/开关关闭/解析失败返回 None。
     输入 raw: {type, content, options:[{label,text}], answer, analysis}
     输出: 同结构，外加 issue 字段；answer 保持源文件不变。
     """
+    if not review_enabled():
+        return None
     raw_dump = json.dumps(raw, ensure_ascii=False, indent=2)
     messages = [
         {"role": "system", "content": _REVIEW_SYSTEM},
@@ -167,7 +224,6 @@ def review_question(raw: dict) -> dict:
     if not parsed or not parsed.get("content"):
         return None
 
-    # 规整选项结构
     options = []
     for opt in parsed.get("options", []) or []:
         if isinstance(opt, dict) and opt.get("text"):
@@ -214,9 +270,11 @@ _GRADE_USER_TMPL = """题目：{content}
 
 def grade_essay(content: str, reference: str, user_answer: str) -> dict:
     """
-    批改简答/论述，返回 {score, key_points, missing, comment}；不可用返回 None。
+    批改简答/论述，返回 {score, key_points, missing, comment}；不可用/开关关闭返回 None。
     结果仅当场展示，不持久化。
     """
+    if not essay_enabled():
+        return None
     if not content:
         return None
     messages = [
@@ -245,7 +303,7 @@ def grade_essay(content: str, reference: str, user_answer: str) -> dict:
             return []
         if isinstance(v, str):
             return [v]
-        return [str(x) for x in v]
+        return [v]
 
     return {
         "score": score,
