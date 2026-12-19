@@ -221,11 +221,17 @@
   .swipe-card.in-left{animation:swipeInLeft .28s cubic-bezier(.22,.61,.36,1);}
 
   /* ===== 答题卡 ===== */
-  .sheet-grid{display:grid;grid-template-columns:repeat(5,1fr);gap:14px;padding:8px 4px;}
-  .cell{aspect-ratio:1;border-radius:50%;background:var(--card);color:var(--sub);border:1.5px solid var(--line);display:flex;align-items:center;justify-content:center;font-weight:600;cursor:pointer;}
-  .cell.ok{background:var(--green);border-color:var(--green);color:#fff;}
-  .cell.err{background:var(--red);border-color:var(--red);color:#fff;}
-  .cell.cur{outline:2px solid var(--primary);}
+  /* 答题卡：外层 20% 严格五等分（百分比在老内核也能等分），内层 padding-top 占位画正方形圆；
+     不用 grid 1fr，避免部分手机系统浏览器轨道分配异常，导致一排里的圆大小不一、对错不齐 */
+  .sheet-grid{display:flex;flex-wrap:wrap;padding:8px 4px;}
+  .cell{width:20%;padding:7px;cursor:pointer;}
+  .ball{position:relative;width:100%;padding-top:100%;border-radius:50%;background:var(--card);box-shadow:inset 0 0 0 1.5px var(--line);}
+  .ball .ball-num{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-weight:600;color:var(--sub);}
+  .ball.ok{background:var(--green);box-shadow:inset 0 0 0 1.5px var(--green);}
+  .ball.ok .ball-num{color:#fff;}
+  .ball.bad{background:var(--red);box-shadow:inset 0 0 0 1.5px var(--red);}
+  .ball.bad .ball-num{color:#fff;}
+  .ball.cur{outline:2px solid var(--primary);}
   .dual{display:flex;gap:12px;padding:16px;}
   .dual .btn{flex:1;}
 
@@ -2694,9 +2700,8 @@ async function goSheet() {
     grid.innerHTML = sheet.map((s, i) => {
       // 颜色只反映本轮作答：本轮答过的上色，其余回白；后端历史记录不在此叠加
       const res = resultMap[String(s.id)];
-      const cls = res === "wrong" ? "err" : res === "correct" ? "ok" : "";
-      return `<div class="cell ${cls} ${s.id === currentQuestionId() ? "cur" : ""}"
-           onclick="jumpToById(${s.id})">${i + 1}</div>`;
+      const cls = res === "wrong" ? "bad" : res === "correct" ? "ok" : "";
+      return `<div class="cell" onclick="jumpToById(${s.id})"><div class="ball ${cls} ${s.id === currentQuestionId() ? "cur" : ""}"><span class="ball-num">${i + 1}</span></div></div>`;
     }).join("");
   } catch (e) {
     console.error("答题卡加载失败：", e);
@@ -3975,7 +3980,7 @@ function renderExamSheet() {
     const a = exam.answers[q.id];
     const answered = a !== undefined && !(Array.isArray(a) && a.length === 0);
     const cls = answered ? "ok" : "";
-    return `<div class="cell ${cls} ${i === exam.idx ? "cur" : ""}" onclick="examJump(${i})">${i + 1}</div>`;
+    return `<div class="cell" onclick="examJump(${i})"><div class="ball ${cls} ${i === exam.idx ? "cur" : ""}"><span class="ball-num">${i + 1}</span></div></div>`;
   }).join("");
 }
 
