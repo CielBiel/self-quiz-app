@@ -187,6 +187,16 @@ def init_db() -> None:
         """
     )
 
+    # 全局 AI（DeepSeek）配置表：API Key、复检/批改开关、接口地址、模型名、超时；(key) 唯一
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS ai_config (
+            key   TEXT PRIMARY KEY,
+            value TEXT
+        )
+        """
+    )
+
     # ---- 旧库兼容迁移：老库 users 表没有 status 列时补齐，老账号默认已审核通过 ----
     user_cols = {row["name"] for row in cur.execute("PRAGMA table_info(users)").fetchall()}
     if "status" not in user_cols:
