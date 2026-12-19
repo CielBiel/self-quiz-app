@@ -864,6 +864,19 @@ def _public_decks(conn, uid: int) -> list:
     return [dict(r) for r in rows]
 
 
+def _public_deck_summary(conn, uid: int) -> dict:
+    """该用户公开题库的套数与总题量（不受隐私开关约束，与主页公开题库一致）。"""
+    row = conn.execute(
+        """
+        SELECT COUNT(*) AS deck_count,
+               COALESCE(SUM((SELECT COUNT(*) FROM questions q WHERE q.deck_id=d.id)), 0) AS question_count
+        FROM decks d WHERE d.owner_id=? AND d.is_public=1
+        """,
+        (uid,),
+    ).fetchone()
+    return {"deck_count": row["deck_count"] or 0, "question_count": row["question_count"] or 0}
+
+
 @app.get("/api/friends", dependencies=[Depends(auth.require_auth)])
 def list_friends(current: dict = Depends(auth.require_auth)):
     """我的好友列表：资料 + 按对方隐私开关可见的统计。"""
@@ -882,6 +895,7 @@ def list_friends(current: dict = Depends(auth.require_auth)):
         result.append({
             "id": u["id"], "username": u["username"],
             "nickname": u["nickname"], "avatar": u["avatar"],
+            "public_decks": _public_deck_summary(conn, other_id),
             "stats": _stats_view(conn, other_id, privacy),
         })
     conn.close()

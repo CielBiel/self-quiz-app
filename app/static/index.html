@@ -2534,16 +2534,10 @@ async function goFriends() {
 }
 
 // 渲染统计摘要（None 表示对方关闭了该项，不展示）
-function statsSummary(stats) {
-  const parts = [];
-  if (stats.deck_count != null) parts.push(`题库 ${stats.deck_count}`);
-  if (stats.question_count != null) parts.push(`共 ${stats.question_count} 题`);
-  if (stats.answered != null) parts.push(`已做 ${stats.answered}`);
-  if (stats.correct_rate != null) parts.push(`正确率 ${stats.correct_rate}%`);
-  if (stats.last_active) parts.push(`最近 ${stats.last_active.slice(0, 16).replace("T", " ")}`);
-  if (stats.wrong_count != null) parts.push(`错题 ${stats.wrong_count}`);
-  if (stats.fav_count != null) parts.push(`收藏 ${stats.fav_count}`);
-  return parts.join(" · ") || "对方暂未公开学习信息";
+function friendSummary(f) {
+  const pd = f.public_decks || {};
+  if (pd.deck_count) return `公开 ${pd.deck_count} 套题库 · 共 ${pd.question_count} 题`;
+  return "对方暂未公开学习信息";
 }
 
 // 拉取并渲染好友列表
@@ -2560,7 +2554,7 @@ async function loadFriends() {
         <div class="avatar-circle sm" onclick="openUserProfile(${f.id})">${f.avatar ? `<img src="${avatarUrl(f.avatar)}" alt="头像">` : "👤"}</div>
         <div class="fr-main" onclick="openUserProfile(${f.id})">
           <div class="fr-name">${escapeHtml(f.nickname || f.username)}</div>
-          <div class="fr-meta">${escapeHtml(statsSummary(f.stats))}</div>
+          <div class="fr-meta">${escapeHtml(friendSummary(f))}</div>
         </div>
         <div class="fr-actions">
           <button class="del" onclick="removeFriend(${f.id})">解除</button>
