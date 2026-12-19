@@ -56,9 +56,9 @@ def _wrong_remove_threshold(conn, owner_id: int) -> int:
     return max(0, min(10, n))
 
 
-def record_answer(question_id: int, user_answer: str, owner_id: int) -> dict:
+def record_answer(question_id: int, user_answer: str, user_id: int) -> dict:
     """
-    提交一次作答，写入/更新记录。
+    提交一次作答，写入/更新当前用户在该题的记录。
     错题规则：答错自动进错题本；在任意练习中连续答对达到阈值后自动移出，中途答错一次连续计数清零。
     :return: 判分结果与最新统计
     """
@@ -70,14 +70,17 @@ def record_answer(question_id: int, user_answer: str, owner_id: int) -> dict:
 
     correct = grade(q["type"], user_answer, q["answer"])
 
-    # 读取或新建该题记录
-    row = conn.execute("SELECT * FROM records WHERE question_id=?", (question_id,)).fetchone()
+    # 读取或新建当前用户在该题的记录
+    row = conn.execute(
+        "SELECT * FROM records WHERE question_id=? AND user_id=?",
+        (question_id, user_id),
+    ).fetchone()
     times = (row["times"] if row else 0) + 1
     correct_times = (row["correct_times"] if row else 0)
     streak_old = row["streak"] if row else 0
     is_wrong_old = row["is_wrong"] if row else 0
 
-    threshold = _wrong_remove_threshold(conn, owner_id)
+    threshold = _wrong_remove_threshold(conn, user_id)
     removed = False  # 本次作答是否把该题移出错题本
 
     if correct is True:
@@ -106,9 +109,9 @@ def record_answer(question_id: int, user_answer: str, owner_id: int) -> dict:
 
     conn.execute(
         """
-        INSERT INTO records (question_id, times, correct_times, streak, last_result, is_wrong, is_favorite, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now','localtime'))
-        ON CONFLICT(question_id) DO UPDATE SET
+        INSERT INTO records (user_id, question_id, times, correct_times, streak, last_result, is_wrong, is_favorite, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now','localtime'))
+        ON CONFLICT(user_id, question_id) DO UPDATE SET
             times=excluded.times,
             correct_times=excluded.correct_times,
             streak=excluded.streak,
@@ -117,7 +120,7 @@ def record_answer(question_id: int, user_answer: str, owner_id: int) -> dict:
             is_favorite=excluded.is_favorite,
             updated_at=excluded.updated_at
         """,
-        (question_id, times, correct_times, streak, last_result, is_wrong, is_favorite),
+        (user_id, question_id, times, correct_times, streak, last_result, is_wrong, is_favorite),
     )
     conn.commit()
     conn.close()
@@ -134,9 +137,9 @@ def record_answer(question_id: int, user_answer: str, owner_id: int) -> dict:
     }
 
 
-def reset_deck_records(deck_id: int) -> dict:
+def reset_deck_records(deck_id: int, user_id: int) -> dict:
     """
-    重置某题库的全部作答记录：清空作答次数、答对次数、最近结果与错题标记，
+    重置当前用户在某题库的作答记录：清空作答次数、答对次数、最近结果与错题标记，
     但保留收藏状态（is_favorite 不动）。用于“重新练习”时答题卡回到全白基底。
     :return: 被重置的记录条数
     """
@@ -149,9 +152,10 @@ def reset_deck_records(deck_id: int) -> dict:
             streak = 0,
             last_result = NULL,
             is_wrong = 0
-        WHERE question_id IN (SELECT id FROM questions WHERE deck_id = ?)
+        WHERE user_id = ?
+          AND question_id IN (SELECT id FROM questions WHERE deck_id = ?)
         """,
-        (deck_id,),
+        (user_id, deck_id),
     )
     conn.commit()
     count = cur.rowcount
@@ -159,18 +163,21 @@ def reset_deck_records(deck_id: int) -> dict:
     return {"reset": count}
 
 
-def toggle_favorite(question_id: int, owner_id: int) -> dict:
-    """切换收藏状态，返回最新是否收藏。owner_id 预留，收藏经题目归属隔离。"""
+def toggle_favorite(question_id: int, user_id: int) -> dict:
+    """切换当前用户对该题的收藏状态，返回最新是否收藏。"""
     conn = database.get_conn()
-    row = conn.execute("SELECT is_favorite FROM records WHERE question_id=?", (question_id,)).fetchone()
+    row = conn.execute(
+        "SELECT is_favorite FROM records WHERE question_id=? AND user_id=?",
+        (question_id, user_id),
+    ).fetchone()
     fav = 0 if (row and row["is_favorite"]) else 1
     conn.execute(
         """
-        INSERT INTO records (question_id, is_favorite, updated_at)
-        VALUES (?, ?, datetime('now','localtime'))
-        ON CONFLICT(question_id) DO UPDATE SET is_favorite=excluded.is_favorite
+        INSERT INTO records (user_id, question_id, is_favorite, updated_at)
+        VALUES (?, ?, ?, datetime('now','localtime'))
+        ON CONFLICT(user_id, question_id) DO UPDATE SET is_favorite=excluded.is_favorite
         """,
-        (question_id, fav),
+        (user_id, question_id, fav),
     )
     conn.commit()
     conn.close()

@@ -162,6 +162,36 @@ def _owned_question(conn, question_id: int, uid: int):
     ).fetchone()
 
 
+def _readable_deck(conn, deck_id: int, uid: int):
+    """可读题库：本人所有，或与本人互为好友且题库公开。"""
+    row = conn.execute("SELECT * FROM decks WHERE id=?", (deck_id,)).fetchone()
+    if not row:
+        return None
+    if row["owner_id"] == uid:
+        return row
+    if row["is_public"] == 1 and _friend_id(conn, uid, row["owner_id"]) is not None:
+        return row
+    return None
+
+
+def _readable_question(conn, question_id: int, uid: int):
+    """可读题目：所属题库对本人可读（本人所有或好友公开）。"""
+    return conn.execute(
+        """
+        SELECT q.* FROM questions q JOIN decks d ON q.deck_id = d.id
+        WHERE q.id=? AND (
+            d.owner_id=?
+            OR (d.is_public=1 AND EXISTS (
+                SELECT 1 FROM friendships f
+                WHERE (f.user_a=? AND f.user_b=d.owner_id)
+                   OR (f.user_b=? AND f.user_a=d.owner_id)
+            ))
+        )
+        """,
+        (question_id, uid, uid, uid),
+    ).fetchone()
+
+
 def require_admin(current: dict = Depends(auth.require_auth)) -> dict:
     """管理员依赖：仅 role=admin 可继续，否则 403。"""
     if current["role"] != "admin":
@@ -299,25 +329,27 @@ def list_questions(deck_id: int, mode: str = "order", current: dict = Depends(au
     """
     某题库下的题目列表。
     mode: order 顺序 / wrong 错题 / favorite 收藏
+    题库归属本人，或为好友公开题库时可读；记录按当前做题人隔离。
     """
     conn = database.get_conn()
-    if not _owned_deck(conn, deck_id, current["id"]):
+    if not _readable_deck(conn, deck_id, current["id"]):
         conn.close()
         raise HTTPException(status_code=404, detail="题库不存在")
 
+    uid = current["id"]
     sql = """
         SELECT q.*, r.times, r.correct_times, r.streak, r.last_result, r.is_wrong, r.is_favorite
-        FROM questions q LEFT JOIN records r ON r.question_id = q.id
+        FROM questions q LEFT JOIN records r ON r.question_id = q.id AND r.user_id = ?
         WHERE q.deck_id = ?
     """
-    params: list = []
+    params: list = [uid]
     if mode == "wrong":
         sql += " AND r.is_wrong = 1"
     elif mode == "favorite":
         sql += " AND r.is_favorite = 1"
     sql += " ORDER BY q.order_no"
 
-    rows = conn.execute(sql, [deck_id] + params).fetchall()
+    rows = conn.execute(sql, params + [deck_id]).fetchall()
     conn.close()
     return [_load_question(r) for r in rows]
 
@@ -326,7 +358,7 @@ def list_questions(deck_id: int, mode: str = "order", current: dict = Depends(au
 def get_question(question_id: int, current: dict = Depends(auth.require_auth)):
     """单题详情。"""
     conn = database.get_conn()
-    q = _owned_question(conn, question_id, current["id"])
+    q = _readable_question(conn, question_id, current["id"])
     conn.close()
     if not q:
         raise HTTPException(status_code=404, detail="题目不存在")
@@ -437,9 +469,9 @@ def add_question(deck_id: int, body: QuestionEditBody, current: dict = Depends(a
 # ---------- 答题与记录 ----------
 @app.post("/api/questions/{question_id}/answer", dependencies=[Depends(auth.require_auth)])
 def submit_answer(question_id: int, body: AnswerBody, current: dict = Depends(auth.require_auth)):
-    """提交作答，返回判分结果与最新统计。"""
+    """提交作答，返回判分结果与最新统计。记录归属当前做题人。"""
     conn = database.get_conn()
-    if not _owned_question(conn, question_id, current["id"]):
+    if not _readable_question(conn, question_id, current["id"]):
         conn.close()
         raise HTTPException(status_code=404, detail="题目不存在")
     conn.close()
@@ -451,9 +483,9 @@ def submit_answer(question_id: int, body: AnswerBody, current: dict = Depends(au
 
 @app.post("/api/questions/{question_id}/favorite", dependencies=[Depends(auth.require_auth)])
 def fav_question(question_id: int, current: dict = Depends(auth.require_auth)):
-    """切换收藏。"""
+    """切换当前做题人对该题的收藏。"""
     conn = database.get_conn()
-    if not _owned_question(conn, question_id, current["id"]):
+    if not _readable_question(conn, question_id, current["id"]):
         conn.close()
         raise HTTPException(status_code=404, detail="题目不存在")
     conn.close()
@@ -462,18 +494,18 @@ def fav_question(question_id: int, current: dict = Depends(auth.require_auth)):
 
 @app.get("/api/decks/{deck_id}/sheet", dependencies=[Depends(auth.require_auth)])
 def answer_sheet(deck_id: int, current: dict = Depends(auth.require_auth)):
-    """答题卡：每题对错状态，用于成绩网格。"""
+    """答题卡：每题对错状态，用于成绩网格；记录按当前做题人隔离。"""
     conn = database.get_conn()
-    if not _owned_deck(conn, deck_id, current["id"]):
+    if not _readable_deck(conn, deck_id, current["id"]):
         conn.close()
         raise HTTPException(status_code=404, detail="题库不存在")
     rows = conn.execute(
         """
         SELECT q.id, r.last_result
-        FROM questions q LEFT JOIN records r ON r.question_id = q.id
+        FROM questions q LEFT JOIN records r ON r.question_id = q.id AND r.user_id = ?
         WHERE q.deck_id = ? ORDER BY q.order_no
         """,
-        (deck_id,),
+        (current["id"], deck_id),
     ).fetchall()
     conn.close()
     return [{"id": r["id"], "last_result": r["last_result"]} for r in rows]
@@ -484,29 +516,31 @@ def deck_stats(deck_id: int, current: dict = Depends(auth.require_auth)):
     """
     错题 / 收藏统计：错题总数、收藏总数，以及错题按题型分组数量。
     题型分组：single 单选 / multi 多选 / judge 判断 / essay 简答·论述。
+    记录按当前做题人隔离。
     """
     conn = database.get_conn()
-    if not _owned_deck(conn, deck_id, current["id"]):
+    if not _readable_deck(conn, deck_id, current["id"]):
         conn.close()
         raise HTTPException(status_code=404, detail="题库不存在")
+    uid = current["id"]
     totals = conn.execute(
         """
         SELECT
             SUM(CASE WHEN r.is_wrong = 1 THEN 1 ELSE 0 END) AS wrong,
             SUM(CASE WHEN r.is_favorite = 1 THEN 1 ELSE 0 END) AS fav
-        FROM questions q LEFT JOIN records r ON r.question_id = q.id
+        FROM questions q LEFT JOIN records r ON r.question_id = q.id AND r.user_id = ?
         WHERE q.deck_id = ?
         """,
-        (deck_id,),
+        (uid, deck_id),
     ).fetchone()
     rows = conn.execute(
         """
         SELECT q.type, COUNT(*) AS n
-        FROM questions q JOIN records r ON r.question_id = q.id
+        FROM questions q JOIN records r ON r.question_id = q.id AND r.user_id = ?
         WHERE q.deck_id = ? AND r.is_wrong = 1
         GROUP BY q.type
         """,
-        (deck_id,),
+        (uid, deck_id),
     ).fetchall()
     conn.close()
 
@@ -518,9 +552,11 @@ def deck_stats(deck_id: int, current: dict = Depends(auth.require_auth)):
         "favorite_total": totals["fav"] or 0,
         "wrong_by_type": by_type,
     }
-def reset_deck(deck_id: int):
-    """重置本套题作答记录（清对错/次数/错题标记，保留收藏），供“重新练习”使用。"""
-    return answer_service.reset_deck_records(deck_id)
+
+
+def reset_deck(deck_id: int, user_id: int):
+    """重置当前用户在本套题的作答记录（清对错/次数/错题标记，保留收藏）。"""
+    return answer_service.reset_deck_records(deck_id, user_id)
 
 
 # ---------- 设置 ----------
@@ -820,10 +856,10 @@ def _user_stats(conn, uid: int) -> dict:
           SUM(CASE WHEN r.is_wrong=1 THEN 1 ELSE 0 END) AS wrong_count,
           SUM(CASE WHEN r.is_favorite=1 THEN 1 ELSE 0 END) AS fav_count
         FROM questions q JOIN decks d ON q.deck_id=d.id
-        LEFT JOIN records r ON r.question_id=q.id
+        LEFT JOIN records r ON r.question_id=q.id AND r.user_id=?
         WHERE d.owner_id=?
         """,
-        (uid, uid, uid),
+        (uid, uid, uid, uid),
     ).fetchone()
     return {
         "deck_count": row["deck_count"] or 0,

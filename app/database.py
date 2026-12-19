@@ -93,14 +93,16 @@ def init_db() -> None:
         """
         CREATE TABLE IF NOT EXISTS records (
             id            INTEGER PRIMARY KEY AUTOINCREMENT,
-            question_id   INTEGER NOT NULL UNIQUE REFERENCES questions(id) ON DELETE CASCADE,
+            user_id       INTEGER NOT NULL,          -- 做题人，进度按人独立隔离
+            question_id   INTEGER NOT NULL REFERENCES questions(id) ON DELETE CASCADE,
             times         INTEGER DEFAULT 0,       -- 累计作答次数
             correct_times INTEGER DEFAULT 0,       -- 累计答对次数
             streak        INTEGER DEFAULT 0,       -- 当前连续答对次数（答错清零，达到设置次数后自动移出错题本）
             last_result   TEXT,                    -- 最近一次结果 correct / wrong / none
             is_wrong      INTEGER DEFAULT 0,       -- 是否在错题本 0/1
             is_favorite   INTEGER DEFAULT 0,        -- 是否收藏 0/1
-            updated_at    TEXT
+            updated_at    TEXT,
+            UNIQUE(user_id, question_id)
         )
         """
     )
@@ -175,10 +177,49 @@ def init_db() -> None:
     # ---- 旧库兼容：历史账号昵称已与登录名不一致时，以昵称为准对齐登录名 ----
     cur.execute("UPDATE users SET username=nickname WHERE nickname<>'' AND nickname<>username")
 
-    # ---- 旧库兼容迁移：老库 records 表没有 streak 列时补齐 ----
-    columns = {row["name"] for row in cur.execute("PRAGMA table_info(records)").fetchall()}
-    if "streak" not in columns:
-        cur.execute("ALTER TABLE records ADD COLUMN streak INTEGER NOT NULL DEFAULT 0")
+    # ---- 旧库兼容迁移：records 按用户隔离；老记录归属题目所属题库的 owner ----
+    record_cols = {row["name"] for row in cur.execute("PRAGMA table_info(records)").fetchall()}
+    if "user_id" not in record_cols:
+        cur.execute("ALTER TABLE records ADD COLUMN user_id INTEGER")
+        # 回填做题人：题目所属题库的 owner；关联不到的兜底挂到管理员(id=1)，避免 user_id 为空
+        cur.execute(
+            """
+            UPDATE records SET user_id = (
+                SELECT d.owner_id FROM questions q JOIN decks d ON d.id=q.deck_id
+                WHERE q.id = records.question_id
+            )
+            """
+        )
+        cur.execute("UPDATE records SET user_id=1 WHERE user_id IS NULL")
+        # 重建表以施加 (user_id, question_id) 联合唯一约束
+        cur.execute("ALTER TABLE records RENAME TO records_old")
+        cur.execute(
+            """
+            CREATE TABLE records (
+                id            INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id       INTEGER NOT NULL,
+                question_id   INTEGER NOT NULL REFERENCES questions(id) ON DELETE CASCADE,
+                times         INTEGER DEFAULT 0,
+                correct_times INTEGER DEFAULT 0,
+                streak        INTEGER DEFAULT 0,
+                last_result   TEXT,
+                is_wrong      INTEGER DEFAULT 0,
+                is_favorite   INTEGER DEFAULT 0,
+                updated_at    TEXT,
+                UNIQUE(user_id, question_id)
+            )
+            """
+        )
+        cur.execute(
+            """
+            INSERT INTO records (id, user_id, question_id, times, correct_times, streak,
+                                 last_result, is_wrong, is_favorite, updated_at)
+            SELECT id, user_id, question_id, times, correct_times, streak,
+                   last_result, is_wrong, is_favorite, updated_at FROM records_old
+            WHERE question_id IN (SELECT id FROM questions)
+            """
+        )
+        cur.execute("DROP TABLE records_old")
 
     # ---- 旧库兼容迁移：老库 decks 表没有 sort_order / owner_id 列时补齐 ----
     deck_cols = {row["name"] for row in cur.execute("PRAGMA table_info(decks)").fetchall()}

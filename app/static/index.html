@@ -489,9 +489,9 @@
         <div class="f" onclick="startPractice('random')"><div class="fic">🎯</div><div class="fn">随机练习</div></div>
         <div class="f" onclick="openWrongHub()"><div class="fic">❌</div><div class="fn">易错题</div><div class="badge hide" id="badge-wrong">0</div></div>
         <div class="f" onclick="startPractice('favorite')"><div class="fic">⭐</div><div class="fn">收藏题</div><div class="badge hide" id="badge-fav">0</div></div>
-        <div class="f big blue" onclick="openExamSetup()"><div class="fic">✅</div><div class="fn">模拟考试</div></div>
+        <div class="f big blue" id="f-exam" onclick="openExamSetup()"><div class="fic">✅</div><div class="fn">模拟考试</div></div>
         <div class="f" onclick="goSheet()"><div class="fic">🔢</div><div class="fn">答题卡</div></div>
-        <div class="f" onclick="goAddQuestion()"><div class="fic">✏️</div><div class="fn">录题</div></div>
+        <div class="f" id="f-add" onclick="goAddQuestion()"><div class="fic">✏️</div><div class="fn">录题</div></div>
       </div>
     </div>
   </div>
@@ -511,7 +511,7 @@
     <div class="swipe-card" id="quiz-card">
     <div class="question">
       <div id="q-content"></div>
-      <button class="edit-entry-btn" onclick="openEdit()" title="编辑本题">✏️ 编辑</button>
+      <button class="edit-entry-btn" id="edit-entry-btn" onclick="openEdit()" title="编辑本题">✏️ 编辑</button>
     </div>
     <div class="opts" id="q-opts"></div>
     <div class="opts" id="judge-box" style="display:none;">
@@ -1009,6 +1009,7 @@ const state = {
   avatar: "",         // 当前已生效头像文件名
   deckId: null,
   deckName: "",
+  isOwner: true,   // 当前题库是否本人所有；好友公开题库为 false，隐藏录题/编辑/删除/改名等入口
   questions: [],   // 当前练习的题目数组
   idx: 0,
   mode: "order",
@@ -1529,12 +1530,22 @@ async function submitRename() {
   }
 }
 
-async function openDeck(id, name) {
-  state.deckId = id; state.deckName = name;
+async function openDeck(id, name, isOwner = true) {
+  state.deckId = id; state.deckName = name; state.isOwner = isOwner;
   document.getElementById("deck-title").textContent = name;
+  applyDeckPermission();
   go("view-deck");
   await loadDeckStats();
   refreshResumeBox();
+}
+
+/* 按当前题库归属，显隐仅 owner 可用的入口（录题、模拟考试）；好友题库隐藏 */
+function applyDeckPermission() {
+  const owner = !!state.isOwner;
+  ["f-exam", "f-add"].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.style.display = owner ? "" : "none";
+  });
 }
 
 /* 详情页：有未完成进度时显示“继续练习”，否则隐藏 */
@@ -1714,6 +1725,10 @@ function renderQuestion() {
   document.getElementById("q-content").innerHTML =
     `<span class="q-type">${TYPE_LABEL[q.type]}</span>${q.content}`;
 
+  // 编辑入口仅本人题库可见；好友题库隐藏
+  const editBtn = document.getElementById("edit-entry-btn");
+  if (editBtn) editBtn.style.display = state.isOwner ? "" : "none";
+
   const optsBox = document.getElementById("q-opts");
   const judgeBox = document.getElementById("judge-box");
   const essayBox = document.getElementById("essay-box");
@@ -1781,6 +1796,9 @@ function renderReview() {
 
   document.getElementById("q-content").innerHTML =
     `<span class="q-type">${TYPE_LABEL[q.type]}</span>${q.content}`;
+
+  const editBtn = document.getElementById("edit-entry-btn");
+  if (editBtn) editBtn.style.display = state.isOwner ? "" : "none";
 
   const optsBox = document.getElementById("q-opts");
   const judgeBox = document.getElementById("judge-box");
@@ -1957,6 +1975,7 @@ const editState = { id: null, type: "single", content: "", answer: "", analysis:
 const TYPE_OPTIONS = [["single", "单选"], ["multi", "多选"], ["judge", "判断"], ["blank", "填空"], ["calc", "计算"], ["essay", "问答"]];
 
 function openEdit() {
+  if (!state.isOwner) { alert("仅题库主人可编辑"); return; }
   const q = state.questions[state.idx];
   editState.id = q.id;
   editState.type = q.type;
@@ -2086,6 +2105,7 @@ async function saveEdit() {
 }
 
 async function deleteCurrent() {
+  if (!state.isOwner) { alert("仅题库主人可删除"); return; }
   if (!confirm("确定删除这道题吗？删除后不可恢复。")) return;
   await api(`/api/questions/${editState.id}`, { method: "DELETE" });
   state.questions.splice(state.idx, 1);
@@ -2673,7 +2693,7 @@ function renderUpDecks(decks) {
     return;
   }
   box.innerHTML = decks.map(d => `
-    <div class="qb-card">
+    <div class="qb-card" data-id="${d.id}" data-name="${escapeHtml(d.name)}" onclick="openDeck(Number(this.dataset.id), this.dataset.name, false)">
       <div class="pic">📘</div>
       <div class="meta">
         <div class="t">${escapeHtml(d.name)}</div>
