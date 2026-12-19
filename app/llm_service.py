@@ -1,0 +1,255 @@
+# -*- coding: utf-8 -*-
+"""
+DeepSeek 大模型服务层（OpenAI 兼容接口）。
+
+两类用途：
+1. 题库复检：规则解析后规整题干 / 选项 / 题型；客观题答案与对错以源文件为准，AI 不改答案。
+2. 简答 / 论述批改：给出百分制分数、得分要点、遗漏点与评语，结果当场展示、不入库。
+
+配置全部走环境变量，密钥不写进仓库：
+  DEEPSEEK_API_KEY    密钥；未配置时自动降级（复检跳过、批改返回不可用）
+  DEEPSEEK_BASE_URL   接口根地址，默认 https://api.deepseek.com
+  DEEPSEEK_MODEL      模型名，默认 deepseek-chat
+  DEEPSEEK_TIMEOUT    单次调用超时秒数，默认 20
+
+设计原则：任何调用异常 / 超时 / 返回解析失败都不阻断主流程，返回 None 由上层降级。
+"""
+import json
+import logging
+import os
+import re
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+logger = logging.getLogger("llm_service")
+
+
+def _load_dotenv() -> None:
+    """读取工程根目录 .env 填充环境变量（不覆盖已存在的环境变量）。"""
+    env_path = Path(__file__).resolve().parent.parent / ".env"
+    if not env_path.exists():
+        return
+    for line in env_path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        key = key.strip()
+        value = value.strip().strip('"').strip("'")
+        if key and key not in os.environ:
+            os.environ[key] = value
+
+
+_load_dotenv()
+
+# 题型内部编码 → 中文说明（供模型理解）
+TYPE_CN = {
+    "single": "单选题",
+    "multi": "多选题",
+    "judge": "判断题",
+    "blank": "填空题",
+    "calc": "计算题",
+    "essay": "简答题/论述题",
+}
+
+
+def _base_url() -> str:
+    return os.environ.get("DEEPSEEK_BASE_URL", "https://api.deepseek.com").rstrip("/")
+
+
+def _model() -> str:
+    return os.environ.get("DEEPSEEK_MODEL", "deepseek-chat")
+
+
+def _timeout() -> float:
+    try:
+        return float(os.environ.get("DEEPSEEK_TIMEOUT", "20"))
+    except ValueError:
+        return 20.0
+
+
+def enabled() -> bool:
+    """是否已配置可用的 API Key。"""
+    return bool(os.environ.get("DEEPSEEK_API_KEY", "").strip())
+
+
+def _extract_json(text: str) -> dict:
+    """从模型返回中提取首个 JSON 对象；剥离代码块包裹与多余说明。"""
+    if not text:
+        return {}
+    text = text.strip()
+    # 去掉 ```json ... ``` 包裹
+    if "```" in text:
+        text = re.sub(r"```(?:json)?", "", text)
+    # 截取首个 { 到最后一个 }
+    start = text.find("{")
+    end = text.rfind("}")
+    if start == -1 or end == -1 or end <= start:
+        return {}
+    try:
+        return json.loads(text[start:end + 1])
+    except json.JSONDecodeError:
+        return {}
+
+
+def _chat(messages: list, temperature: float = 0.2) -> str:
+    """调用 chat/completions，返回模型文本；任何异常返回 None。"""
+    if not enabled():
+        return None
+    api_key = os.environ["DEEPSEEK_API_KEY"].strip()
+    payload = {
+        "model": _model(),
+        "messages": messages,
+        "temperature": temperature,
+        "stream": False,
+    }
+    req = urllib.request.Request(
+        f"{_base_url()}/chat/completions",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {api_key}",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=_timeout()) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        return data["choices"][0]["message"]["content"]
+    except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError,
+            KeyError, IndexError, json.JSONDecodeError, ValueError) as exc:
+        logger.warning("DeepSeek 调用失败：%s", exc)
+        return None
+
+
+# ---------------------------------------------------------------------------
+# 题库复检
+# ---------------------------------------------------------------------------
+
+_REVIEW_SYSTEM = """你是一个题库校对助手。下面是从文档中规则解析出的一道题，可能存在题干与选项串行、选项未拆出、题型识别错误、答案标记串入题干等问题。
+
+处理规则：
+1. 客观题（单选、多选、判断）：答案字母、判断对错一律以源文件为准，绝对不要改动 answer 字段，不要替题目判断对错。
+2. 只做结构规整：把串在题干里的选项拆回 options；补全题型；清理题干中混入的选项文字、答案括号标记、勾选符号；选项标号按 A、B、C、D 顺序整理。
+3. 若题干明显是说明、前言、题记或非题目内容（没有可作答的问题），在 issue 字段标注 "non_question"。
+4. 题干、选项文字保留原意，不要自行补写知识点或改写答案。
+5. 只输出 JSON，不要解释。"""
+
+_REVIEW_USER_TMPL = """待校对题目（JSON）：
+{raw}
+
+输出 JSON 字段：
+- type: 题型编码，取值 single / multi / judge / blank / calc / essay
+- content: 规整后的题干
+- options: 选项数组，每项 {{"label":"A","text":"..."}}；判断、填空、简答可为空数组
+- answer: 原样保留源文件答案，不得修改
+- analysis: 解析/参考要点，可为空字符串
+- issue: 若为非题目填 "non_question"，否则空字符串
+"""
+
+
+def review_question(raw: dict) -> dict:
+    """
+    复检单道题，返回规整后的 dict；AI 不可用或解析失败返回 None。
+    输入 raw: {type, content, options:[{label,text}], answer, analysis}
+    输出: 同结构，外加 issue 字段；answer 保持源文件不变。
+    """
+    raw_dump = json.dumps(raw, ensure_ascii=False, indent=2)
+    messages = [
+        {"role": "system", "content": _REVIEW_SYSTEM},
+        {"role": "user", "content": _REVIEW_USER_TMPL.format(raw=raw_dump)},
+    ]
+    content = _chat(messages, temperature=0.1)
+    if content is None:
+        return None
+    parsed = _extract_json(content)
+    if not parsed or not parsed.get("content"):
+        return None
+
+    # 规整选项结构
+    options = []
+    for opt in parsed.get("options", []) or []:
+        if isinstance(opt, dict) and opt.get("text"):
+            options.append({
+                "label": str(opt.get("label", "")).strip() or "A",
+                "text": str(opt["text"]).strip(),
+            })
+
+    return {
+        "type": str(parsed.get("type", raw.get("type", "essay"))).strip(),
+        "content": str(parsed.get("content", "")).strip(),
+        "options": options,
+        "answer": str(parsed.get("answer", raw.get("answer", ""))).strip(),
+        "analysis": str(parsed.get("analysis", raw.get("analysis", "")) or "").strip(),
+        "issue": str(parsed.get("issue", "") or "").strip(),
+    }
+
+
+# ---------------------------------------------------------------------------
+# 简答 / 论述批改
+# ---------------------------------------------------------------------------
+
+_GRADE_SYSTEM = """你是一名严谨的阅卷老师。根据题目题干、参考答案和学生作答进行批改。
+
+评分要求：
+1. 百分制 0-100 分，按要点给分，言之成理可酌情给分。
+2. 指出参考答案中被答到的得分要点，以及学生遗漏的要点。
+3. 评语简明扼要，指出优点与不足。
+4. 只输出 JSON，不要解释。"""
+
+_GRADE_USER_TMPL = """题目：{content}
+
+参考答案：{reference}
+
+学生作答：{answer}
+
+输出 JSON 字段：
+- score: 0-100 的整数
+- key_points: 学生答到的要点数组（字符串）
+- missing: 学生遗漏的要点数组（字符串）
+- comment: 总评语（字符串）
+"""
+
+
+def grade_essay(content: str, reference: str, user_answer: str) -> dict:
+    """
+    批改简答/论述，返回 {score, key_points, missing, comment}；不可用返回 None。
+    结果仅当场展示，不持久化。
+    """
+    if not content:
+        return None
+    messages = [
+        {"role": "system", "content": _GRADE_SYSTEM},
+        {"role": "user", "content": _GRADE_USER_TMPL.format(
+            content=content or "",
+            reference=reference or "（无参考答案）",
+            answer=user_answer or "（未作答）",
+        )},
+    ]
+    text = _chat(messages, temperature=0.3)
+    if text is None:
+        return None
+    parsed = _extract_json(text)
+    if not parsed:
+        return None
+
+    try:
+        score = int(round(float(parsed.get("score", 0))))
+    except (TypeError, ValueError):
+        score = 0
+    score = max(0, min(100, score))
+
+    def _str_list(v):
+        if not v:
+            return []
+        if isinstance(v, str):
+            return [v]
+        return [str(x) for x in v]
+
+    return {
+        "score": score,
+        "key_points": _str_list(parsed.get("key_points")),
+        "missing": _str_list(parsed.get("missing")),
+        "comment": str(parsed.get("comment", "") or "").strip(),
+    }

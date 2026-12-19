@@ -16,3 +16,7 @@ venv/
 
 # Cloudflare Workers 本地缓存（已弃用该部署方式）
 .wrangler/
+
+# 本地环境变量（含 API Key，不进仓库）
+.env
+.env.*

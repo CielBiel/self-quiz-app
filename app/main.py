@@ -7,6 +7,7 @@
 """
 import os
 import re
+import json
 import socket
 import tempfile
 from pathlib import Path
@@ -16,7 +17,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import database, auth, answer_service, importer
+from . import database, auth, answer_service, importer, llm_service
 
 app = FastAPI(title="自用刷题工具", version="0.1.0")
 
@@ -157,11 +158,11 @@ def _owned_deck(conn, deck_id: int, uid: int):
 
 
 def _owned_question(conn, question_id: int, uid: int):
-    """返回归属当前用户且未删除的题目（经所属题库校验）；不属于或已删除则 None。"""
+    """返回归属当前用户、未删除且已确认的题目（经所属题库校验）；不属于/已删除/待确认则 None。"""
     return conn.execute(
         """
         SELECT q.* FROM questions q JOIN decks d ON q.deck_id = d.id
-        WHERE q.id=? AND d.owner_id=? AND q.deleted_at IS NULL
+        WHERE q.id=? AND d.owner_id=? AND q.deleted_at IS NULL AND q.status='approved'
         """,
         (question_id, uid),
     ).fetchone()
@@ -184,7 +185,7 @@ def _readable_question(conn, question_id: int, uid: int):
     return conn.execute(
         """
         SELECT q.* FROM questions q JOIN decks d ON q.deck_id = d.id
-        WHERE q.id=? AND q.deleted_at IS NULL AND (
+        WHERE q.id=? AND q.deleted_at IS NULL AND q.status='approved' AND (
             d.owner_id=?
             OR (d.is_public=1 AND EXISTS (
                 SELECT 1 FROM friendships f
@@ -212,7 +213,8 @@ def list_decks(current: dict = Depends(auth.require_auth)):
     rows = conn.execute(
         """
         SELECT d.id, d.name, d.source, d.sort_order, d.is_public, d.updated_at,
-               (SELECT COUNT(*) FROM questions q WHERE q.deck_id = d.id AND q.deleted_at IS NULL) AS question_count
+               (SELECT COUNT(*) FROM questions q WHERE q.deck_id = d.id AND q.deleted_at IS NULL AND q.status='approved') AS question_count,
+               (SELECT COUNT(*) FROM questions q WHERE q.deck_id = d.id AND q.deleted_at IS NULL AND q.status='pending') AS pending_count
         FROM decks d WHERE d.owner_id=? AND d.deleted_at IS NULL
         ORDER BY d.sort_order ASC, d.updated_at DESC
         """,
@@ -220,6 +222,225 @@ def list_decks(current: dict = Depends(auth.require_auth)):
     ).fetchall()
     conn.close()
     return [dict(r) for r in rows]
+
+
+# ---------- 待确认队列（AI 复检人工逐条确认） ----------
+def _owned_review(conn, qid: int, uid: int):
+    """归属当前账号、未删除的待确认题（不限 status，供接受/驳回校验）。"""
+    return conn.execute(
+        """
+        SELECT q.* FROM questions q JOIN decks d ON q.deck_id = d.id
+        WHERE q.id=? AND d.owner_id=? AND q.deleted_at IS NULL
+        """,
+        (qid, uid),
+    ).fetchone()
+
+
+def _load_pending(q) -> dict:
+    """组装待确认题：当前建议 + 原题快照对照。"""
+    conn = database.get_conn()
+    options = [
+        dict(r) for r in conn.execute(
+            "SELECT label, text FROM options WHERE question_id=? ORDER BY label", (q["id"],)
+        )
+    ]
+    try:
+        orig_options = json.loads(q["orig_options"]) if q["orig_options"] else []
+    except json.JSONDecodeError:
+        orig_options = []
+    conn.close()
+    return {
+        "id": q["id"],
+        "type": q["type"],
+        "content": q["content"],
+        "answer": q["answer"],
+        "analysis": q["analysis"],
+        "issue": q["issue"],
+        "ai_fixed": q["ai_fixed"],
+        "options": options,
+        "original": {
+            "type": q["orig_type"],
+            "content": q["orig_content"],
+            "options": orig_options,
+            "answer": q["orig_answer"],
+        },
+    }
+
+
+@app.get("/api/review/pending", dependencies=[Depends(auth.require_auth)])
+def list_pending(deck_id: int | None = None, current: dict = Depends(auth.require_auth)):
+    """当前账号名下全部待确认题（可按题库过滤）。"""
+    conn = database.get_conn()
+    sql = """
+        SELECT q.*, d.name AS deck_name FROM questions q
+        JOIN decks d ON q.deck_id = d.id
+        WHERE d.owner_id=? AND q.deleted_at IS NULL AND q.status='pending'
+    """
+    params: list = [current["id"]]
+    if deck_id:
+        sql += " AND q.deck_id=?"
+        params.append(deck_id)
+    sql += " ORDER BY q.deck_id, q.order_no"
+    rows = conn.execute(sql, params).fetchall()
+    result = []
+    for r in rows:
+        item = _load_pending(r)
+        item["deck_id"] = r["deck_id"]
+        item["deck_name"] = r["deck_name"]
+        result.append(item)
+    conn.close()
+    return result
+
+
+@app.post("/api/review/{qid}/accept", dependencies=[Depends(auth.require_auth)])
+def accept_pending(qid: int, current: dict = Depends(auth.require_auth)):
+    """接受 AI 建议：转为可练习题，清空原题快照。"""
+    conn = database.get_conn()
+    q = _owned_review(conn, qid, current["id"])
+    if not q or q["status"] != "pending":
+        conn.close()
+        raise HTTPException(status_code=404, detail="题目不存在")
+    conn.execute(
+        """
+        UPDATE questions SET status='approved',
+          orig_type=NULL, orig_content=NULL, orig_options=NULL, orig_answer=NULL, issue=NULL
+        WHERE id=?
+        """,
+        (qid,),
+    )
+    conn.commit()
+    conn.close()
+    return {"ok": True}
+
+
+@app.post("/api/review/{qid}/reject", dependencies=[Depends(auth.require_auth)])
+def reject_pending(qid: int, current: dict = Depends(auth.require_auth)):
+    """驳回建议：删除该待确认题及其选项。"""
+    conn = database.get_conn()
+    q = _owned_review(conn, qid, current["id"])
+    if not q:
+        conn.close()
+        raise HTTPException(status_code=404, detail="题目不存在")
+    conn.execute("DELETE FROM options WHERE question_id=?", (qid,))
+    conn.execute("DELETE FROM questions WHERE id=?", (qid,))
+    conn.commit()
+    conn.close()
+    return {"ok": True}
+
+
+@app.post("/api/review/accept-all", dependencies=[Depends(auth.require_auth)])
+def accept_all_pending(deck_id: int | None = None, current: dict = Depends(auth.require_auth)):
+    """批量接受：某题库（或全部）待确认题一次性转为可练习。"""
+    conn = database.get_conn()
+    sql = """
+        UPDATE questions SET status='approved',
+          orig_type=NULL, orig_content=NULL, orig_options=NULL, orig_answer=NULL, issue=NULL
+        WHERE deck_id IN (SELECT id FROM decks WHERE owner_id=?) AND status='pending' AND deleted_at IS NULL
+    """
+    params: list = [current["id"]]
+    if deck_id:
+        sql += " AND deck_id=?"
+        params.append(deck_id)
+    cur = conn.execute(sql, params)
+    conn.commit()
+    conn.close()
+    return {"ok": True, "count": cur.rowcount}
+
+
+# 题干疑似行内选项残留（A. / B.、）
+_RE_INLINE_OPTION = re.compile(r"[A-H]\s*[.、．]\s*\S")
+# 题干只剩答案标记
+_RE_ONLY_ANSWER = re.compile(r"^\s*(正确答案|答案|【答案】)\s*[:：]?\s*[A-H对错正确错误]?\s*$")
+
+
+def _detect_suspicious(conn, uid: int) -> list:
+    """扫描本人已确认题，按启发式规则挑出可疑题。"""
+    rows = conn.execute(
+        """
+        SELECT q.* FROM questions q JOIN decks d ON q.deck_id = d.id
+        WHERE d.owner_id=? AND q.deleted_at IS NULL AND q.status='approved'
+        """,
+        (uid,),
+    ).fetchall()
+    suspicious = []
+    for r in rows:
+        reasons = []
+        opts = [
+            dict(x) for x in conn.execute(
+                "SELECT label, text FROM options WHERE question_id=?", (r["id"],)
+            )
+        ]
+        if r["type"] not in QUESTION_TYPES:
+            reasons.append("题型识别异常")
+        if not (r["content"] or "").strip():
+            reasons.append("题干为空")
+        if r["type"] in ("single", "multi") and not opts:
+            reasons.append("客观题缺少选项")
+        if _RE_INLINE_OPTION.search(r["content"] or "") and not opts:
+            reasons.append("题干疑似串行选项未拆分")
+        if _RE_ONLY_ANSWER.match(r["content"] or ""):
+            reasons.append("题干只剩答案标记")
+        if reasons:
+            suspicious.append({"row": r, "options": opts, "reasons": reasons})
+    return suspicious
+
+
+@app.get("/api/review/detect", dependencies=[Depends(auth.require_auth)])
+def detect_suspicious(current: dict = Depends(auth.require_auth)):
+    """列出已确认题中的可疑题清单（不改动数据）。"""
+    conn = database.get_conn()
+    suspicious = _detect_suspicious(conn, current["id"])
+    result = [
+        {"id": s["row"]["id"], "type": s["row"]["type"], "content": s["row"]["content"],
+         "reasons": s["reasons"]}
+        for s in suspicious
+    ]
+    conn.close()
+    return result
+
+
+@app.post("/api/review/backfill", dependencies=[Depends(auth.require_auth)])
+def backfill_suspicious(current: dict = Depends(auth.require_auth)):
+    """把现有可疑题转回待确认并跑 AI 复检（回填历史脏题）。"""
+    conn = database.get_conn()
+    suspicious = _detect_suspicious(conn, current["id"])
+    count = 0
+    for s in suspicious:
+        r = s["row"]
+        raw = {
+            "type": r["type"],
+            "content": r["content"],
+            "options": s["options"],
+            "answer": r["answer"],
+            "analysis": r["analysis"] or "",
+        }
+        result = importer._review(raw)
+        conn.execute(
+            """
+            UPDATE questions SET type=?, content=?, answer=?, analysis=?,
+              status='pending', ai_fixed=?, issue=?,
+              orig_type=?, orig_content=?, orig_options=?, orig_answer=?
+            WHERE id=?
+            """,
+            (
+                result["type"], result["content"], result["answer"], result["analysis"],
+                result["ai_fixed"], result["issue"],
+                raw["type"], raw["content"],
+                json.dumps(raw["options"], ensure_ascii=False), raw["answer"], r["id"],
+            ),
+        )
+        # 用建议选项整体替换（判断题不写字母选项）
+        conn.execute("DELETE FROM options WHERE question_id=?", (r["id"],))
+        if result["type"] != "judge":
+            for opt in result["options"]:
+                conn.execute(
+                    "INSERT INTO options (question_id, label, text) VALUES (?, ?, ?)",
+                    (r["id"], opt["label"], opt["text"]),
+                )
+        count += 1
+    conn.commit()
+    conn.close()
+    return {"backfilled": count}
 
 
 @app.post("/api/decks", dependencies=[Depends(auth.require_auth)])
@@ -349,7 +570,7 @@ def list_questions(deck_id: int, mode: str = "order", current: dict = Depends(au
     sql = """
         SELECT q.*, r.times, r.correct_times, r.streak, r.last_result, r.is_wrong, r.is_favorite, r.is_chop
         FROM questions q LEFT JOIN records r ON r.question_id = q.id AND r.user_id = ?
-        WHERE q.deck_id = ? AND q.deleted_at IS NULL
+        WHERE q.deck_id = ? AND q.deleted_at IS NULL AND q.status='approved'
     """
     params: list = [uid]
     if mode == "wrong":
@@ -495,6 +716,25 @@ def submit_answer(question_id: int, body: AnswerBody, current: dict = Depends(au
         raise HTTPException(status_code=404, detail=str(e))
 
 
+@app.post("/api/questions/{question_id}/grade-essay", dependencies=[Depends(auth.require_auth)])
+def grade_essay(question_id: int, body: AnswerBody, current: dict = Depends(auth.require_auth)):
+    """简答/论述 AI 批改：返回分数、得分要点、遗漏点与评语；仅当场展示，不写记录。"""
+    conn = database.get_conn()
+    q = _readable_question(conn, question_id, current["id"])
+    if not q:
+        conn.close()
+        raise HTTPException(status_code=404, detail="题目不存在")
+    result = llm_service.grade_essay(q["content"], q["answer"] or "", body.answer)
+    conn.close()
+    if result is None:
+        return {
+            "available": False, "score": None,
+            "key_points": [], "missing": [],
+            "comment": "AI 批改暂不可用，请稍后再试。",
+        }
+    return {"available": True, **result}
+
+
 @app.post("/api/questions/{question_id}/favorite", dependencies=[Depends(auth.require_auth)])
 def fav_question(question_id: int, current: dict = Depends(auth.require_auth)):
     """切换当前做题人对该题的收藏。"""
@@ -528,7 +768,7 @@ def answer_sheet(deck_id: int, current: dict = Depends(auth.require_auth)):
         """
         SELECT q.id, r.last_result
         FROM questions q LEFT JOIN records r ON r.question_id = q.id AND r.user_id = ?
-        WHERE q.deck_id = ? AND q.deleted_at IS NULL ORDER BY q.order_no
+        WHERE q.deck_id = ? AND q.deleted_at IS NULL AND q.status='approved' ORDER BY q.order_no
         """,
         (current["id"], deck_id),
     ).fetchall()
@@ -555,7 +795,7 @@ def deck_stats(deck_id: int, current: dict = Depends(auth.require_auth)):
             SUM(CASE WHEN r.is_favorite = 1 THEN 1 ELSE 0 END) AS fav,
             SUM(CASE WHEN r.is_chop = 1 THEN 1 ELSE 0 END) AS chop
         FROM questions q LEFT JOIN records r ON r.question_id = q.id AND r.user_id = ?
-        WHERE q.deck_id = ? AND q.deleted_at IS NULL
+        WHERE q.deck_id = ? AND q.deleted_at IS NULL AND q.status='approved'
         """,
         (uid, deck_id),
     ).fetchone()
@@ -563,7 +803,7 @@ def deck_stats(deck_id: int, current: dict = Depends(auth.require_auth)):
         """
         SELECT q.type, COUNT(*) AS n
         FROM questions q JOIN records r ON r.question_id = q.id AND r.user_id = ?
-        WHERE q.deck_id = ? AND q.deleted_at IS NULL AND r.is_wrong = 1
+        WHERE q.deck_id = ? AND q.deleted_at IS NULL AND q.status='approved' AND r.is_wrong = 1
         GROUP BY q.type
         """,
         (uid, deck_id),
@@ -1088,7 +1328,7 @@ def _user_stats(conn, uid: int) -> dict:
           SUM(CASE WHEN r.is_favorite=1 THEN 1 ELSE 0 END) AS fav_count
         FROM questions q JOIN decks d ON q.deck_id=d.id
         LEFT JOIN records r ON r.question_id=q.id AND r.user_id=?
-        WHERE d.owner_id=? AND d.deleted_at IS NULL AND q.deleted_at IS NULL
+        WHERE d.owner_id=? AND d.deleted_at IS NULL AND q.deleted_at IS NULL AND q.status='approved'
         """,
         (uid, uid),
     ).fetchone()
@@ -1118,7 +1358,7 @@ def _public_decks(conn, uid: int) -> list:
     rows = conn.execute(
         """
         SELECT d.id, d.name, d.source, d.updated_at,
-               (SELECT COUNT(*) FROM questions q WHERE q.deck_id=d.id AND q.deleted_at IS NULL) AS question_count
+               (SELECT COUNT(*) FROM questions q WHERE q.deck_id=d.id AND q.deleted_at IS NULL AND q.status='approved') AS question_count
         FROM decks d WHERE d.owner_id=? AND d.is_public=1 AND d.deleted_at IS NULL
         ORDER BY d.sort_order ASC, d.updated_at DESC
         """,
@@ -1132,7 +1372,7 @@ def _public_deck_summary(conn, uid: int) -> dict:
     row = conn.execute(
         """
         SELECT COUNT(*) AS deck_count,
-               COALESCE(SUM((SELECT COUNT(*) FROM questions q WHERE q.deck_id=d.id AND q.deleted_at IS NULL)), 0) AS question_count
+               COALESCE(SUM((SELECT COUNT(*) FROM questions q WHERE q.deck_id=d.id AND q.deleted_at IS NULL AND q.status='approved')), 0) AS question_count
         FROM decks d WHERE d.owner_id=? AND d.is_public=1 AND d.deleted_at IS NULL
         """,
         (uid,),

@@ -115,6 +115,29 @@
   .profile-hero .ph-sub{font-size:13px;color:var(--sub);margin-top:4px;}
   .pending-tip{margin:0 16px;padding:12px 14px;border-radius:12px;background:#fef3c7;color:#92400e;font-size:13px;line-height:1.6;}
   .pending-tip.admin{background:var(--primary-soft);color:var(--primary);}
+  /* 题库卡片待确认角标 */
+  .qb-card .pending-badge{display:inline-flex;align-items:center;gap:4px;background:#fef3c7;color:#92400e;border-radius:8px;padding:2px 8px;font-size:12px;margin-left:8px;cursor:pointer;}
+  /* 待确认题卡片 */
+  .review-card{background:var(--card);border-radius:var(--radius);padding:14px 16px;margin:12px 16px;box-shadow:var(--shadow);}
+  .review-head{display:flex;align-items:center;gap:8px;margin-bottom:10px;flex-wrap:wrap;}
+  .review-tag{background:var(--primary-soft);color:var(--primary);border-radius:8px;padding:2px 8px;font-size:12px;}
+  .review-deck{color:var(--sub);font-size:12px;}
+  .review-issue{background:#fee2e2;color:#dc2626;border-radius:8px;padding:2px 8px;font-size:12px;}
+  .review-block{margin-top:10px;}
+  .review-block h5{font-size:13px;color:var(--sub);margin:0 0 6px;font-weight:600;}
+  .review-orig{background:#f5f6f8;border-radius:10px;padding:10px 12px;margin-top:10px;font-size:13px;color:var(--sub);}
+  .review-opts{display:flex;flex-direction:column;gap:6px;}
+  .review-opts .ro{display:flex;gap:8px;}
+  .review-opts .ro .rl{font-weight:600;flex-shrink:0;}
+  .review-actions{display:flex;gap:10px;margin-top:12px;}
+  .review-actions .btn{flex:1;}
+  /* AI 批改结果 */
+  .grade-result{margin-top:12px;border-radius:12px;padding:12px 14px;background:var(--primary-soft);}
+  .grade-score{font-size:26px;font-weight:700;color:var(--primary);}
+  .grade-list{margin:6px 0 0;padding-left:18px;}
+  .grade-list li{margin:3px 0;font-size:13px;}
+  .grade-comment{margin-top:8px;font-size:13px;line-height:1.6;}
+  #essay-input{width:100%;box-sizing:border-box;border:1px solid #e5e7eb;border-radius:12px;padding:10px 12px;font-size:14px;background:var(--card);color:var(--text);resize:vertical;}
   .profile-actions{display:flex;flex-direction:column;gap:10px;margin:16px;}
   /* 我的页操作白卡片（整行：左图标色块 + 标题/副标题） */
   .menu-list{display:flex;flex-direction:column;gap:10px;margin:16px;}
@@ -404,6 +427,10 @@
           <div class="ec-icon">🗑️</div>
           <div><div class="ec-t">回收站</div><div class="ec-s">找回误删的题库与题目</div></div>
         </div>
+        <div class="entry-card" onclick="goReview()">
+          <div class="ec-icon">📋</div>
+          <div><div class="ec-t">待确认题</div><div class="ec-s">AI 复检建议，人工逐条确认</div></div>
+        </div>
       </div>
     </div>
   </div>
@@ -538,7 +565,12 @@
       <div class="opt" data-label="错" onclick="chooseJudge('错')"><div class="lab">✕</div><div>错（错误）</div></div>
     </div>
     <div class="section" id="essay-box" style="display:none;">
-      <button class="btn ghost" onclick="showEssayAnswer()">查看参考答案</button>
+      <textarea id="essay-input" rows="4" placeholder="请输入你的作答，提交后由 AI 批改"></textarea>
+      <div style="padding:10px 0 0;display:flex;gap:10px;flex-wrap:wrap;">
+        <button class="btn" id="essay-submit" onclick="submitEssay()">提交并 AI 批改</button>
+        <button class="btn ghost" onclick="showEssayAnswer()">参考答案</button>
+      </div>
+      <div id="essay-grade" class="grade-result" style="display:none;"></div>
     </div>
 
     <div class="section" id="blank-box" style="display:none;">
@@ -661,6 +693,22 @@
     <div class="section">
       <div style="font-size:14px;font-weight:600;color:var(--sub);margin-bottom:10px;">已删除题目</div>
       <div id="trash-question-list"></div>
+    </div>
+  </div>
+
+  <!-- ===== 待确认题（AI 复检人工逐条确认） ===== -->
+  <div class="view" id="view-review">
+    <div class="topbar" style="background:var(--card);color:var(--text);">
+      <div class="row">
+        <div class="back" onclick="goParent()">‹</div>
+        <div style="font-size:17px;font-weight:600;">待确认题</div>
+        <button class="btn outline" style="margin-left:auto;width:auto;padding:8px 12px;font-size:13px;" onclick="detectSuspicious()">检测脏题</button>
+        <button class="btn" style="width:auto;padding:8px 12px;font-size:13px;margin-left:8px;" onclick="acceptAllReview()">全部接受</button>
+      </div>
+    </div>
+    <div class="section">
+      <div class="pending-tip" id="review-tip">AI 复检完成，以下题目建议待人工逐条确认；确认后才会进入练习。</div>
+      <div id="review-list"></div>
     </div>
   </div>
 
@@ -1376,6 +1424,7 @@ function renderDeckList(decks) {
       <div class="pic">📘</div>
       <div class="meta">
         <div class="t">${escapeHtml(d.name)}</div>
+        <div class="deck-meta-sub">${d.question_count || 0} 题${d.pending_count > 0 ? ` · <span class="pending-badge" data-review-deck="${d.id}">${d.pending_count} 待确认</span>` : ""}</div>
       </div>
       <div class="deck-actions">
         <button class="deck-pub-btn ${d.is_public ? "on" : ""}" data-pub="${d.id}" data-pub-state="${d.is_public ? 1 : 0}" title="切换对好友的公开范围">${d.is_public ? "公开" : "私密"}</button>
@@ -1521,6 +1570,12 @@ function bindDeckList() {
 
   // 点击：编辑态点删除按钮删除；点空白退出编辑；否则进入练习（拖拽本次不触发进入）
   box.onclick = (e) => {
+    const reviewBadge = e.target.closest("[data-review-deck]");
+    if (reviewBadge) {
+      e.stopPropagation();
+      goReview(parseInt(reviewBadge.dataset.reviewDeck, 10));
+      return;
+    }
     const renameBtn = e.target.closest("[data-rename]");
     const delBtn = e.target.closest("[data-del]");
     const pubBtn = e.target.closest("[data-pub]");
@@ -1939,6 +1994,12 @@ function renderQuestion() {
   essayBox.style.display = ["essay", "calc"].includes(q.type) ? "block" : "none";
   blankBox.style.display = q.type === "blank" ? "block" : "none";
   document.getElementById("blank-input").value = "";
+  const essayInput = document.getElementById("essay-input");
+  const essayGrade = document.getElementById("essay-grade");
+  const essaySubmit = document.getElementById("essay-submit");
+  if (essayInput) essayInput.value = "";
+  if (essayGrade) essayGrade.style.display = "none";
+  if (essaySubmit) essaySubmit.disabled = false;
 
   if (ans) {
     // 本轮已答：恢复判分结果并锁定
@@ -2145,6 +2206,43 @@ function showEssayAnswer() {
   const q = state.questions[state.idx];
   document.getElementById("q-analysis-box").style.display = "block";
   document.getElementById("q-analysis").textContent = q.answer;
+}
+
+/* 简答/论述：提交作答后由 AI 批改，结果仅当场展示，不写入记录 */
+async function submitEssay() {
+  const q = state.questions[state.idx];
+  const input = document.getElementById("essay-input");
+  const answer = (input.value || "").trim();
+  if (!answer) { alert("请先输入你的作答"); return; }
+  const btn = document.getElementById("essay-submit");
+  const gradeBox = document.getElementById("essay-grade");
+  btn.disabled = true;
+  btn.textContent = "AI 批改中…";
+  try {
+    const r = await api(`/api/questions/${q.id}/grade-essay`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ answer })
+    });
+    gradeBox.style.display = "block";
+    if (!r.available) {
+      gradeBox.innerHTML = `<div class="grade-comment">${escapeHtml(r.comment || "AI 批改暂不可用")}</div>`;
+    } else {
+      const kp = (r.key_points || []).map(x => `<li>${escapeHtml(x)}</li>`).join("");
+      const miss = (r.missing || []).map(x => `<li>${escapeHtml(x)}</li>`).join("");
+      gradeBox.innerHTML = `
+        <div class="grade-score">${r.score} 分</div>
+        ${kp ? `<h5 style="margin:10px 0 4px;">答到的要点</h5><ul class="grade-list">${kp}</ul>` : ""}
+        ${miss ? `<h5 style="margin:10px 0 4px;">遗漏要点</h5><ul class="grade-list">${miss}</ul>` : ""}
+        ${r.comment ? `<div class="grade-comment">${escapeHtml(r.comment)}</div>` : ""}
+      `;
+    }
+  } catch (e) {
+    gradeBox.style.display = "block";
+    gradeBox.innerHTML = `<div class="grade-comment">批改失败：${escapeHtml(e.message)}</div>`;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "提交并 AI 批改";
+  }
 }
 
 /* 填空：填写后对照参考答案（不判分、不写入作答记录） */
@@ -2385,6 +2483,111 @@ async function emptyTrash() {
     await api("/api/trash/empty", { method: "POST" });
     loadTrash();
   } catch (err) { alert("清空失败：" + err.message); }
+}
+
+/* ================= 待确认题（AI 复检人工确认） ================= */
+let reviewFilterDeck = null;
+
+function goReview(deckId) {
+  reviewFilterDeck = deckId || null;
+  go("view-review");
+  loadReview();
+}
+
+async function loadReview() {
+  const box = document.getElementById("review-list");
+  const tip = document.getElementById("review-tip");
+  box.innerHTML = `<div class="muted" style="padding:16px;">加载中…</div>`;
+  try {
+    const qs = reviewFilterDeck ? `?deck_id=${reviewFilterDeck}` : "";
+    const items = await api(`/api/review/pending${qs}`);
+    tip.textContent = `共 ${items.length} 道待确认题，AI 复检建议待人工逐条确认；确认后才会进入练习。`;
+    if (!items.length) { box.innerHTML = `<div class="muted" style="padding:16px;">暂无待确认题 🎉</div>`; return; }
+    box.innerHTML = items.map(renderReviewCard).join("");
+  } catch (e) { box.innerHTML = `<div class="muted" style="padding:16px;">加载失败：${escapeHtml(e.message)}</div>`; }
+}
+
+function renderReviewCard(it) {
+  const tag = TYPE_LABEL[it.type] || "未知";
+  const optsHtml = (it.options || []).map(o =>
+    `<div class="ro"><span class="rl">${escapeHtml(o.label)}</span><span>${escapeHtml(o.text)}</span></div>`
+  ).join("");
+  const orig = it.original || {};
+  const origOpts = (orig.options || []).map(o => `${escapeHtml(o.label)}. ${escapeHtml(o.text)}`).join("；");
+  const issueHtml = it.issue
+    ? `<span class="review-issue">${it.issue === "non_question" ? "疑似非题目" : escapeHtml(it.issue)}</span>` : "";
+  return `
+  <div class="review-card" data-id="${it.id}">
+    <div class="review-head">
+      <span class="review-tag">${tag}</span>
+      <span class="review-deck">${escapeHtml(it.deck_name || "")}</span>
+      ${issueHtml}
+      <span class="review-deck">${it.ai_fixed ? "AI 已规整" : "规则解析"}</span>
+    </div>
+    <div class="review-block">
+      <h5>建议题干</h5>
+      <div>${escapeHtml(it.content)}</div>
+    </div>
+    ${optsHtml ? `<div class="review-block"><h5>建议选项</h5><div class="review-opts">${optsHtml}</div></div>` : ""}
+    ${it.answer ? `<div class="review-block"><h5>参考答案</h5><div>${escapeHtml(it.answer)}</div></div>` : ""}
+    ${it.analysis ? `<div class="review-block"><h5>解析</h5><div>${escapeHtml(it.analysis)}</div></div>` : ""}
+    <div class="review-orig">
+      <h5 style="margin:0 0 6px;">原题对照</h5>
+      <div>原题干：${escapeHtml(orig.content || "（无）")}</div>
+      ${origOpts ? `<div style="margin-top:4px;">原选项：${origOpts}</div>` : ""}
+      ${orig.answer ? `<div style="margin-top:4px;">原答案：${escapeHtml(orig.answer)}</div>` : ""}
+    </div>
+    <div class="review-actions">
+      <button class="btn outline" onclick="rejectReview(${it.id})">驳回</button>
+      <button class="btn" onclick="acceptReview(${it.id})">接受建议</button>
+    </div>
+  </div>`;
+}
+
+async function acceptReview(id) {
+  try {
+    await api(`/api/review/${id}/accept`, { method: "POST" });
+    loadReview();
+    refreshDecksAfterReview();
+  } catch (e) { alert("操作失败：" + e.message); }
+}
+
+async function rejectReview(id) {
+  if (!confirm("驳回后将删除这道待确认题，确定吗？")) return;
+  try {
+    await api(`/api/review/${id}/reject`, { method: "POST" });
+    loadReview();
+    refreshDecksAfterReview();
+  } catch (e) { alert("操作失败：" + e.message); }
+}
+
+async function acceptAllReview() {
+  if (!confirm("接受当前全部待确认题吗？")) return;
+  try {
+    const qs = reviewFilterDeck ? `?deck_id=${reviewFilterDeck}` : "";
+    await api(`/api/review/accept-all${qs}`, { method: "POST" });
+    loadReview();
+    refreshDecksAfterReview();
+  } catch (e) { alert("操作失败：" + e.message); }
+}
+
+async function detectSuspicious() {
+  try {
+    const list = await api("/api/review/detect");
+    if (!list.length) { alert("未检测到可疑题 🎉"); return; }
+    const text = list.map((q, i) =>
+      `${i + 1}. [${TYPE_LABEL[q.type] || q.type}] ${q.content || "（空）"}｜${q.reasons.join("、")}`
+    ).join("\n");
+    if (confirm(`检测到 ${list.length} 道可疑题：\n\n${text}\n\n是否将这些题转入待确认并由 AI 复检回填？`)) {
+      const r = await api("/api/review/backfill", { method: "POST" });
+      alert(`已回填 ${r.backfilled} 道题到待确认队列。`);
+      goReview();
+    }
+  } catch (e) { alert("检测失败：" + e.message); }
+}
+
+function refreshDecksAfterReview() {
+  if (currentView() === "view-decks") goDecks();
 }
 
 function escapeHtml(s) {
@@ -3309,7 +3512,8 @@ async function doImport() {
     const warns = (r.warnings || []).map(w => `<div class="w">${escapeHtml(w)}</div>`).join("");
     box.innerHTML = `
       <div class="result-line">✅ 已导入题库《${escapeHtml(r.name)}》</div>
-      <div class="result-line">解析 ${r.parsed} 题 · 新增 ${r.imported} 题 · 跳过重复 ${r.skipped_duplicate} 题${r.existing ? ` · 题库原有 ${r.existing} 题` : ""}</div>
+      <div class="result-line">解析 ${r.parsed} 题 · 待确认 ${r.imported} 题 · 跳过重复 ${r.skipped_duplicate} 题${r.existing ? ` · 题库原有 ${r.existing} 题` : ""}</div>
+      <div class="result-line" style="font-size:12px;color:var(--sub);">新题已进入「待确认」队列，人工确认后才会出现在练习中。</div>
       ${warns ? `<div class="warn-list">${warns}</div>` : ""}`;
     await goHome();
   } catch (e) {

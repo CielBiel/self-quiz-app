@@ -73,6 +73,13 @@ def init_db() -> None:
             note       TEXT DEFAULT '',             -- 个人笔记
             order_no   INTEGER DEFAULT 0,           -- 在题库内的题号顺序
             deleted_at TEXT,                        -- 回收站软删除时间戳，NULL 表示正常
+            status     TEXT NOT NULL DEFAULT 'approved', -- 待确认 pending / 正常 approved
+            ai_fixed   INTEGER NOT NULL DEFAULT 0,  -- 是否经 AI 复检规整 0/1
+            orig_type  TEXT,                        -- 待确认前原题型快照
+            orig_content TEXT,                      -- 待确认原题干快照
+            orig_options TEXT,                      -- 待确认原题选项 JSON 快照
+            orig_answer TEXT,                       -- 待确认原答案快照
+            issue       TEXT,                        -- AI 标注的问题（如 non_question），可空
             created_at TEXT DEFAULT (datetime('now','localtime'))
         )
         """
@@ -253,10 +260,19 @@ def init_db() -> None:
     if "deleted_at" not in deck_cols:
         cur.execute("ALTER TABLE decks ADD COLUMN deleted_at TEXT")
 
-    # ---- 旧库兼容迁移：questions 表补回收站软删除时间戳列 ----
+    # ---- 旧库兼容迁移：questions 表补回收站软删除时间戳列、待确认状态与原题快照列 ----
     q_cols = {row["name"] for row in cur.execute("PRAGMA table_info(questions)").fetchall()}
     if "deleted_at" not in q_cols:
         cur.execute("ALTER TABLE questions ADD COLUMN deleted_at TEXT")
+    if "status" not in q_cols:
+        cur.execute("ALTER TABLE questions ADD COLUMN status TEXT NOT NULL DEFAULT 'approved'")
+    if "ai_fixed" not in q_cols:
+        cur.execute("ALTER TABLE questions ADD COLUMN ai_fixed INTEGER NOT NULL DEFAULT 0")
+    for snap_col in ("orig_type", "orig_content", "orig_options", "orig_answer"):
+        if snap_col not in q_cols:
+            cur.execute(f"ALTER TABLE questions ADD COLUMN {snap_col} TEXT")
+    if "issue" not in q_cols:
+        cur.execute("ALTER TABLE questions ADD COLUMN issue TEXT")
 
     # ---- 旧库兼容迁移：老库 settings 表没有 owner_id 列时，重建为按账号结构并迁移旧值 ----
     setting_cols = {row["name"] for row in cur.execute("PRAGMA table_info(settings)").fetchall()}
