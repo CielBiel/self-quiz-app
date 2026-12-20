@@ -206,23 +206,30 @@ def set_role(uid: int, role: str) -> None:
 
 
 def init_default_admin() -> None:
-    """首次启动时确保管理员账号存在，并把无主数据归属到管理员。"""
+    """首次启动时确保存在总管理员账号，并把无主数据归属到总管理员；已有总管理员则不再新建。"""
     conn = get_conn()
-    row = conn.execute("SELECT id FROM users WHERE username=?", (DEFAULT_ADMIN_USERNAME,)).fetchone()
-    if not row:
-        # 继承旧版 settings 里的密码哈希，没有则用默认密码
-        old_pwd = conn.execute(
-            "SELECT value FROM settings WHERE key='password_hash' AND owner_id IS NULL"
-        ).fetchone()
-        pwd_hash = old_pwd["value"] if old_pwd else hash_password(DEFAULT_PASSWORD)
-        cur = conn.execute(
-            "INSERT INTO users(username, password_hash, role) VALUES(?, ?, ?)",
-            (DEFAULT_ADMIN_USERNAME, pwd_hash, ROLE_SUPER),
-        )
-        admin_id = cur.lastrowid
-        conn.execute("DELETE FROM settings WHERE key='password_hash'")
+    # 1. 优先沿用已存在的总管理员，避免重复创建第二个 super
+    super_row = conn.execute("SELECT id FROM users WHERE role=?", (ROLE_SUPER,)).fetchone()
+    if super_row:
+        admin_id = super_row["id"]
     else:
-        admin_id = row["id"]
+        # 2. 无总管理员时，沿用历史默认 admin 账号并提升为 super
+        row = conn.execute("SELECT id FROM users WHERE username=?", (DEFAULT_ADMIN_USERNAME,)).fetchone()
+        if row:
+            admin_id = row["id"]
+            conn.execute("UPDATE users SET role=? WHERE id=?", (ROLE_SUPER, admin_id))
+        else:
+            # 3. 都不存在才新建默认总管理员；继承旧版 settings 里的密码哈希，没有则用默认密码
+            old_pwd = conn.execute(
+                "SELECT value FROM settings WHERE key='password_hash' AND owner_id IS NULL"
+            ).fetchone()
+            pwd_hash = old_pwd["value"] if old_pwd else hash_password(DEFAULT_PASSWORD)
+            cur = conn.execute(
+                "INSERT INTO users(username, password_hash, role) VALUES(?, ?, ?)",
+                (DEFAULT_ADMIN_USERNAME, pwd_hash, ROLE_SUPER),
+            )
+            admin_id = cur.lastrowid
+            conn.execute("DELETE FROM settings WHERE key='password_hash'")
 
     # 无主的题库 / 个人偏好归属到管理员；secret 为全局密钥，保持 owner_id 为空
     conn.execute("UPDATE decks SET owner_id=? WHERE owner_id IS NULL", (admin_id,))
