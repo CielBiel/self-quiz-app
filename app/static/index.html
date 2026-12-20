@@ -900,7 +900,7 @@
         <button class="btn outline" id="filter-pending" onclick="setUserFilter('pending')">待审核</button>
         <button class="btn outline" id="filter-active" onclick="setUserFilter('active')">已通过</button>
       </div>
-      <div class="muted" style="font-size:13px;margin:0 2px 12px;">共全部注册账号；待审核账号可通过或删除，其余账号可删除（不能删除当前登录的自己）。</div>
+      <div class="muted" style="font-size:13px;margin:0 2px 12px;">总管理员可提拔/取消子管理员并管理全部账号；子管理员可审批注册、审批资料申请、删除普通用户；不能删除当前登录的自己。</div>
       <div id="user-list"></div>
       <div id="user-empty" class="muted" style="text-align:center;padding:40px 0;display:none;">暂无符合条件的账号</div>
       <div style="font-size:15px;font-weight:600;margin:22px 2px 12px;">资料申请（头像 / 昵称）</div>
@@ -1205,7 +1205,7 @@
 const state = {
   token: localStorage.getItem("token") || "",
   username: localStorage.getItem("username") || "",
-  role: localStorage.getItem("role") || "user",   // admin 管理员 / user 普通用户
+  role: localStorage.getItem("role") || "user",   // super 总管理员 / sub 子管理员 / user 普通用户
   currentId: null,    // 当前登录账号 id（来自 /api/me），用于禁止删除自己
   nickname: "",       // 当前已生效显示昵称
   avatar: "",         // 当前已生效头像文件名
@@ -1270,6 +1270,16 @@ function loadProgress(deckId) {
 /* 清除某题库的本轮进度缓存 */
 function clearProgress(deckId) {
   try { localStorage.removeItem(progressKey(deckId)); } catch (e) { /* 忽略 */ }
+}
+
+/* ================= 角色判断与标签 ================= */
+function isSuperRole(role) { return role === "super"; }
+function isManagerRole(role) { return role === "super" || role === "sub"; }
+// 角色标签：总管理员 / 子管理员 / 普通用户
+function roleTagHTML(role) {
+  if (role === "super") return `<span style="color:#2563eb;border:1px solid #2563eb;border-radius:6px;padding:1px 7px;font-size:11px;">总管理员</span>`;
+  if (role === "sub") return `<span style="color:#7c3aed;border:1px solid #7c3aed;border-radius:6px;padding:1px 7px;font-size:11px;">子管理员</span>`;
+  return `<span style="color:var(--sub);border:1px solid var(--line);border-radius:6px;padding:1px 7px;font-size:11px;">普通用户</span>`;
 }
 
 /* ================= 接口封装 ================= */
@@ -3310,9 +3320,11 @@ async function loadProfile() {
     state.avatar = p.avatar || "";
     renderProfile(p);
     const adminEntry = document.getElementById("admin-entry");
-    if (adminEntry) adminEntry.style.display = p.role === "admin" ? "" : "none";
+    // 账号管理：总管理员 / 子管理员可见
+    if (adminEntry) adminEntry.style.display = isManagerRole(p.role) ? "" : "none";
     const aiEntry = document.getElementById("ai-admin-entry");
-    if (aiEntry) aiEntry.style.display = p.role === "admin" ? "" : "none";
+    // AI 管理：仅总管理员可见
+    if (aiEntry) aiEntry.style.display = p.role === "super" ? "" : "none";
   } catch (e) { /* 拉取失败时保持占位 */ }
 }
 
@@ -3324,9 +3336,7 @@ function renderProfile(p) {
   const profileSub = document.getElementById("profile-sub");
   if (profileSub) profileSub.style.display = "none";
   const roleTag = document.getElementById("profile-role-tag");
-  roleTag.innerHTML = p.role === "admin"
-    ? `<span style="color:#2563eb;border:1px solid #2563eb;border-radius:6px;padding:1px 7px;font-size:11px;">管理员</span>`
-    : `<span style="color:var(--sub);border:1px solid var(--line);border-radius:6px;padding:1px 7px;font-size:11px;">普通用户</span>`;
+  roleTag.innerHTML = roleTagHTML(p.role);
   const tip = document.getElementById("profile-pending");
   if (p.pending) {
     const label = p.pending.type === "avatar" ? "头像" : "昵称";
@@ -3505,17 +3515,28 @@ async function loadUsers() {
   emptyEl.style.display = "none";
   listEl.innerHTML = users.map(u => {
     const isSelf = state.currentId === u.id;
-    const roleTag = u.role === "admin"
-      ? `<span style="color:#2563eb;border:1px solid #2563eb;border-radius:6px;padding:1px 7px;font-size:11px;">管理员</span>`
-      : `<span style="color:var(--sub);border:1px solid var(--line);border-radius:6px;padding:1px 7px;font-size:11px;">普通用户</span>`;
+    const meRole = state.role;
+    const targetRole = u.role;
+    const roleTag = roleTagHTML(targetRole);
     const statusTag = u.status === "pending"
       ? `<span style="color:#d97706;border:1px solid #d97706;border-radius:6px;padding:1px 7px;font-size:11px;">待审核</span>`
       : `<span style="color:#16a34a;border:1px solid #16a34a;border-radius:6px;padding:1px 7px;font-size:11px;">已通过</span>`;
     const approveBtn = u.status === "pending"
       ? `<button class="btn primary" onclick="approveUser(${u.id})">通过</button>` : "";
+    // 仅总管理员可提拔/取消子管理员；不可操作自己与总管理员
+    const canPromote = meRole === "super" && !isSelf && targetRole !== "super" && u.status === "active";
+    const promoteBtn = canPromote
+      ? (targetRole === "sub"
+          ? `<button class="btn outline" onclick="setUserRole(${u.id}, 'user')">取消子管理员</button>`
+          : `<button class="btn outline" onclick="setUserRole(${u.id}, 'sub')">设为子管理员</button>`)
+      : "";
+    // 删除：总管理员可删子管理员/普通用户；子管理员只能删普通用户；不可删自己与总管理员
+    const canDelete = !isSelf && targetRole !== "super" && (meRole === "super" || targetRole === "user");
     const delBtn = isSelf
       ? `<button class="btn outline" disabled style="color:#9ca3af;">当前账号</button>`
-      : `<button class="btn outline" style="color:#dc2626;" onclick="deleteUser(${u.id})">删除</button>`;
+      : canDelete
+        ? `<button class="btn outline" style="color:#dc2626;" onclick="deleteUser(${u.id})">删除</button>`
+        : "";
     const av = u.avatar ? `<img src="${avatarUrl(u.avatar)}" alt="头像">` : "👤";
     const name = u.nickname || u.username;
     return `
@@ -3528,7 +3549,7 @@ async function loadUsers() {
         </div>
         <div class="muted" style="font-size:12px;margin-top:5px;">${u.deck_count ?? 0} 套题库 · ${escapeHtml(u.created_at || "-")}</div>
       </div>
-      <div style="display:flex;gap:8px;flex-shrink:0;">${approveBtn}${delBtn}</div>
+      <div style="display:flex;gap:8px;flex-shrink:0;">${approveBtn}${promoteBtn}${delBtn}</div>
     </div>`;
   }).join("");
 }
@@ -3546,6 +3567,20 @@ async function deleteUser(uid) {
   if (!confirm("确定删除该账号吗？其名下题库、题目和作答记录会一并清除，且不可恢复。")) return;
   try {
     await api(`/api/users/${uid}`, { method: "DELETE" });
+    await loadUsers();
+  } catch (e) { alert("操作失败：" + e.message); }
+}
+
+// 总管理员提拔/取消子管理员：role 取 'sub' 或 'user'
+async function setUserRole(uid, role) {
+  const action = role === "sub" ? "设为子管理员" : "取消子管理员（降为普通用户）";
+  if (!confirm(`确定${action}吗？`)) return;
+  try {
+    await api(`/api/users/${uid}/role`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ role }),
+    });
     await loadUsers();
   } catch (e) { alert("操作失败：" + e.message); }
 }

@@ -20,6 +20,18 @@ SETTING_KEY_SECRET = "secret"
 DEFAULT_ADMIN_USERNAME = "admin"   # 初始管理员账号名
 DEFAULT_PASSWORD = "admin123"      # 初始默认密码，登录后建议在设置里修改
 
+# 三级角色：super 总管理员 / sub 子管理员 / user 普通用户
+ROLE_SUPER = "super"   # 总管理员：唯一，可提拔子管理员、配置 AI、管理账号与资料审批
+ROLE_SUB = "sub"       # 子管理员：可审批注册、审批资料申请、删普通用户；不可改 AI、不可提拔他人
+ROLE_USER = "user"     # 普通用户
+MANAGER_ROLES = (ROLE_SUPER, ROLE_SUB)   # 具备管理权限的角色
+VALID_ROLES = (ROLE_SUPER, ROLE_SUB, ROLE_USER)
+
+
+def is_manager(role: str) -> bool:
+    """是否为管理员（总管理员或子管理员）。"""
+    return role in MANAGER_ROLES
+
 
 def _get_secret() -> str:
     """读取/自动生成接口签名密钥。"""
@@ -113,6 +125,8 @@ def create_user(username: str, password: str, role: str = "user", status: str = 
     username = (username or "").strip()
     if not username or len(password) < 6:
         raise ValueError("用户名不能为空，密码不少于 6 位")
+    if role not in VALID_ROLES:
+        role = ROLE_USER
     if status not in ("pending", "active"):
         status = "pending"
     conn = get_conn()
@@ -177,6 +191,20 @@ def change_password(uid: int, old_password: str, new_password: str) -> None:
     conn.close()
 
 
+def set_role(uid: int, role: str) -> None:
+    """切换账号为子管理员 / 普通用户（仅总管理员后台调用）；不能直接指定 super，账号不存在抛 ValueError。"""
+    if role not in (ROLE_SUB, ROLE_USER):
+        raise ValueError("只能在子管理员与普通用户之间切换")
+    conn = get_conn()
+    r = conn.execute("SELECT id, role FROM users WHERE id=?", (uid,)).fetchone()
+    if not r:
+        conn.close()
+        raise ValueError("账号不存在")
+    conn.execute("UPDATE users SET role=? WHERE id=?", (role, uid))
+    conn.commit()
+    conn.close()
+
+
 def init_default_admin() -> None:
     """首次启动时确保管理员账号存在，并把无主数据归属到管理员。"""
     conn = get_conn()
@@ -188,8 +216,8 @@ def init_default_admin() -> None:
         ).fetchone()
         pwd_hash = old_pwd["value"] if old_pwd else hash_password(DEFAULT_PASSWORD)
         cur = conn.execute(
-            "INSERT INTO users(username, password_hash, role) VALUES(?, ?, 'admin')",
-            (DEFAULT_ADMIN_USERNAME, pwd_hash),
+            "INSERT INTO users(username, password_hash, role) VALUES(?, ?, ?)",
+            (DEFAULT_ADMIN_USERNAME, pwd_hash, ROLE_SUPER),
         )
         admin_id = cur.lastrowid
         conn.execute("DELETE FROM settings WHERE key='password_hash'")

@@ -20,6 +20,7 @@ from pydantic import BaseModel
 
 from . import database, auth, answer_service, importer, llm_service
 
+# 日志输出到 stderr（systemd 采集进 journalctl），便于排查 AI 复检失败原因
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s %(name)s %(levelname)s: %(message)s",
@@ -213,10 +214,17 @@ def _readable_question(conn, question_id: int, uid: int):
     ).fetchone()
 
 
-def require_admin(current: dict = Depends(auth.require_auth)) -> dict:
-    """管理员依赖：仅 role=admin 可继续，否则 403。"""
-    if current["role"] != "admin":
+def require_manager(current: dict = Depends(auth.require_auth)) -> dict:
+    """管理员（总管理员 / 子管理员）依赖：账号管理、资料审批、加人删人。"""
+    if not auth.is_manager(current["role"]):
         raise HTTPException(status_code=403, detail="仅管理员可操作")
+    return current
+
+
+def require_super(current: dict = Depends(auth.require_auth)) -> dict:
+    """总管理员依赖：仅 super 可继续，用于 AI 配置与子管理员任命。"""
+    if current["role"] != auth.ROLE_SUPER:
+        raise HTTPException(status_code=403, detail="仅总管理员可操作")
     return current
 
 
@@ -234,9 +242,9 @@ def _ai_on(value) -> bool:
     return str(value) in ("1", "true", "True", "on", "yes")
 
 
-# ---------- 全局 AI（DeepSeek）配置：仅管理员 ----------
-@app.get("/api/ai/config", dependencies=[Depends(require_admin)])
-def get_ai_config(admin: dict = Depends(require_admin)):
+# ---------- 全局 AI（DeepSeek）配置：仅总管理员 ----------
+@app.get("/api/ai/config", dependencies=[Depends(require_super)])
+def get_ai_config(admin: dict = Depends(require_super)):
     """读取当前 AI 配置；Key 仅返回掩码，不下发明文。"""
     llm_service.refresh_config_from_db()
     cfg = llm_service.get_config()
@@ -251,8 +259,8 @@ def get_ai_config(admin: dict = Depends(require_admin)):
     }
 
 
-@app.put("/api/ai/config", dependencies=[Depends(require_admin)])
-def save_ai_config(body: AiConfigBody, admin: dict = Depends(require_admin)):
+@app.put("/api/ai/config", dependencies=[Depends(require_super)])
+def save_ai_config(body: AiConfigBody, admin: dict = Depends(require_super)):
     """保存 AI 配置；api_key 留空表示不修改已有 Key。保存后热刷新服务层。"""
     conn = database.get_conn()
 
@@ -1243,7 +1251,7 @@ async def upload_avatar(file: UploadFile = File(...), current: dict = Depends(au
     (UPLOAD_DIR / filename).write_bytes(data)
 
     conn = database.get_conn()
-    if current["role"] == "admin":
+    if auth.is_manager(current["role"]):
         old = current["avatar"]
         conn.execute("UPDATE users SET avatar=? WHERE id=?", (filename, current["id"]))
         conn.commit()
@@ -1268,13 +1276,13 @@ async def upload_avatar(file: UploadFile = File(...), current: dict = Depends(au
 
 @app.post("/api/profile/nickname", dependencies=[Depends(auth.require_auth)])
 def apply_nickname(body: NicknameBody, current: dict = Depends(auth.require_auth)):
-    """提交名字修改：管理员直接生效；普通用户进入待审批。通过后名字即登录名。"""
+    """提交名字修改：管理员（总/子）直接生效；普通用户进入待审批。通过后名字即登录名。"""
     nickname = _validate_name(body.nickname)
     conn = database.get_conn()
     try:
         if _name_taken(conn, nickname, current["id"]):
             raise HTTPException(status_code=400, detail="该名字已被占用")
-        if current["role"] == "admin":
+        if auth.is_manager(current["role"]):
             conn.execute(
                 "UPDATE users SET nickname=?, username=? WHERE id=?",
                 (nickname, nickname, current["id"]),
@@ -1296,8 +1304,8 @@ def apply_nickname(body: NicknameBody, current: dict = Depends(auth.require_auth
         conn.close()
 
 
-@app.get("/api/profile/requests", dependencies=[Depends(require_admin)])
-def list_profile_requests(admin: dict = Depends(require_admin)):
+@app.get("/api/profile/requests", dependencies=[Depends(require_manager)])
+def list_profile_requests(admin: dict = Depends(require_manager)):
     """列出全部待审批的头像/昵称申请（管理员）。"""
     conn = database.get_conn()
     rows = conn.execute(
@@ -1319,8 +1327,8 @@ def _get_pending_request(conn, req_id: int):
     ).fetchone()
 
 
-@app.post("/api/profile/requests/{req_id}/approve", dependencies=[Depends(require_admin)])
-def approve_profile_request(req_id: int, admin: dict = Depends(require_admin)):
+@app.post("/api/profile/requests/{req_id}/approve", dependencies=[Depends(require_manager)])
+def approve_profile_request(req_id: int, admin: dict = Depends(require_manager)):
     """通过资料申请：把申请内容写入对应账号；头像生效时清理旧头像文件。"""
     conn = database.get_conn()
     req = _get_pending_request(conn, req_id)
@@ -1351,8 +1359,8 @@ def approve_profile_request(req_id: int, admin: dict = Depends(require_admin)):
     return {"ok": True}
 
 
-@app.post("/api/profile/requests/{req_id}/reject", dependencies=[Depends(require_admin)])
-def reject_profile_request(req_id: int, admin: dict = Depends(require_admin)):
+@app.post("/api/profile/requests/{req_id}/reject", dependencies=[Depends(require_manager)])
+def reject_profile_request(req_id: int, admin: dict = Depends(require_manager)):
     """拒绝资料申请；被拒绝后用户可重新提交。拒绝的头像文件一并清理。"""
     conn = database.get_conn()
     req = _get_pending_request(conn, req_id)
@@ -1652,20 +1660,24 @@ class UserBody(BaseModel):
     role: str = "user"
 
 
-@app.get("/api/users", dependencies=[Depends(require_admin)])
-def list_users(admin: dict = Depends(require_admin)):
+class RoleBody(BaseModel):
+    role: str
+
+
+@app.get("/api/users", dependencies=[Depends(require_manager)])
+def list_users(admin: dict = Depends(require_manager)):
     """列出全部账号。"""
     return auth.list_users()
 
 
-@app.get("/api/users/pending", dependencies=[Depends(require_admin)])
-def list_pending(admin: dict = Depends(require_admin)):
+@app.get("/api/users/pending", dependencies=[Depends(require_manager)])
+def list_pending(admin: dict = Depends(require_manager)):
     """列出待审核账号（管理员审批用）。"""
     return auth.list_pending_users()
 
 
-@app.post("/api/users/{uid}/approve", dependencies=[Depends(require_admin)])
-def approve_user(uid: int, admin: dict = Depends(require_admin)):
+@app.post("/api/users/{uid}/approve", dependencies=[Depends(require_manager)])
+def approve_user(uid: int, admin: dict = Depends(require_manager)):
     """通过审核：账号状态置为 active，之后即可登录。"""
     try:
         auth.approve_user(uid)
@@ -1674,27 +1686,51 @@ def approve_user(uid: int, admin: dict = Depends(require_admin)):
     return {"ok": True}
 
 
-@app.post("/api/users", dependencies=[Depends(require_admin)])
-def add_user(body: UserBody, admin: dict = Depends(require_admin)):
-    """新增一个账号（普通用户或管理员），管理员直接建号默认已通过审核。"""
-    role = body.role if body.role in ("admin", "user") else "user"
+@app.post("/api/users", dependencies=[Depends(require_manager)])
+def add_user(body: UserBody, admin: dict = Depends(require_manager)):
+    """新增账号（只能建普通用户），直接建号默认已通过审核；子管理员由总管理员在账号列表提拔。"""
     try:
-        uid = auth.create_user(body.username, body.password, role, status="active")
+        uid = auth.create_user(body.username, body.password, auth.ROLE_USER, status="active")
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
-    return {"id": uid, "username": body.username, "role": role}
+    return {"id": uid, "username": body.username, "role": auth.ROLE_USER}
 
 
-@app.delete("/api/users/{uid}", dependencies=[Depends(require_admin)])
-def remove_user(uid: int, admin: dict = Depends(require_admin)):
-    """删除账号（拒绝注册申请等同删除记录）；其下题库、题目、记录由外键级联清除。不能删除当前管理员。"""
+@app.delete("/api/users/{uid}", dependencies=[Depends(require_manager)])
+def remove_user(uid: int, admin: dict = Depends(require_manager)):
+    """删除账号；子管理员只能删普通用户，总管理员可删子管理员/普通用户；不能删自己或总管理员。"""
     if uid == admin["id"]:
-        raise HTTPException(status_code=400, detail="不能删除当前登录的管理员账号")
+        raise HTTPException(status_code=400, detail="不能删除当前登录账号")
+    target = auth.get_user(uid)
+    if not target:
+        raise HTTPException(status_code=404, detail="账号不存在")
+    if target["role"] == auth.ROLE_SUPER:
+        raise HTTPException(status_code=403, detail="不能删除总管理员")
+    # 子管理员只能删除普通用户，不可处置同级子管理员
+    if admin["role"] == auth.ROLE_SUB and target["role"] != auth.ROLE_USER:
+        raise HTTPException(status_code=403, detail="子管理员只能删除普通用户")
     try:
         auth.delete_user(uid)
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
     return {"ok": True}
+
+
+@app.put("/api/users/{uid}/role", dependencies=[Depends(require_super)])
+def set_user_role(uid: int, body: RoleBody, admin: dict = Depends(require_super)):
+    """总管理员提拔/取消子管理员；在 sub 与 user 间切换，不可改自己、不可设为 super。"""
+    if uid == admin["id"]:
+        raise HTTPException(status_code=400, detail="不能修改当前登录的总管理员账号")
+    target = auth.get_user(uid)
+    if not target:
+        raise HTTPException(status_code=404, detail="账号不存在")
+    if target["role"] == auth.ROLE_SUPER:
+        raise HTTPException(status_code=403, detail="不能改动总管理员")
+    try:
+        auth.set_role(uid, body.role)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return {"ok": True, "role": body.role}
 
 
 # ---------- 上传导入 ----------
