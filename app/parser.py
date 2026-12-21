@@ -126,7 +126,9 @@ def _extract_bracket(text: str):
     m = RE_BRACKET.search(text)
     if not m:
         return None, text
-    stem = RE_BRACKET.sub("", text).strip()
+    # 剥出括号内的答案字母/对错，但保留空括号“（ ）”在原题干位置——
+    # 括号常是连接上下文的载体，整段删掉会让题干残缺（如“…称为（ ）”“（ ）表示了…”）。
+    stem = RE_BRACKET.sub("（ ）", text).strip()
     return m.group(1), stem
 
 
@@ -365,9 +367,9 @@ def parse_paragraphs(ps: List[str]) -> Tuple[List[Dict], List[str]]:
                 current["_answered"] = True
             continue
 
-        # 8) 无编号题干段（格式二）：提取内嵌括号答案，括号本身不入题干
+        # 8) 无编号题干段（格式二）：提取内嵌括号答案，保留空括号“（ ）”在原题干位置
         mbr = RE_BRACKET.search(line)
-        stem = RE_BRACKET.sub("", line).strip()
+        stem = RE_BRACKET.sub("（ ）", line).strip()
         stem = re.sub(r"\s{2,}", " ", stem)
 
         if current is not None and not current.get("_has_options"):
