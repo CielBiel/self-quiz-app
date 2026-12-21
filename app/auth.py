@@ -191,6 +191,24 @@ def change_password(uid: int, old_password: str, new_password: str) -> None:
     conn.close()
 
 
+def set_password(uid: int, new_password: str) -> None:
+    """管理员后台重置某账号密码：只更新 password_hash，头像/昵称/题库/好友/记录等资料全部保留。
+    不校验旧密码，也不要求与旧密码不同；新密码至少 6 位；账号不存在抛 ValueError。"""
+    new_password = (new_password or "").strip()
+    if not new_password:
+        raise ValueError("新密码不能为空")
+    if len(new_password) < 6:
+        raise ValueError("新密码长度不能少于 6 位")
+    conn = get_conn()
+    r = conn.execute("SELECT id FROM users WHERE id=?", (uid,)).fetchone()
+    if not r:
+        conn.close()
+        raise ValueError("账号不存在")
+    conn.execute("UPDATE users SET password_hash=? WHERE id=?", (hash_password(new_password), uid))
+    conn.commit()
+    conn.close()
+
+
 def set_role(uid: int, role: str) -> None:
     """切换账号为子管理员 / 普通用户（仅总管理员后台调用）；不能直接指定 super，账号不存在抛 ValueError。"""
     if role not in (ROLE_SUB, ROLE_USER):

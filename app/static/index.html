@@ -100,6 +100,15 @@
   .rename-actions button{flex:1;height:44px;border-radius:12px;font-size:15px;font-weight:600;cursor:pointer;border:none;}
   .rename-actions .cancel{background:var(--soft);color:var(--text);}
   .rename-actions .ok{background:var(--primary);color:#fff;}
+  /* 账号管理：动作菜单弹层 */
+  .act-menu-mask{position:fixed;inset:0;background:rgba(15,23,42,.45);z-index:310;display:none;align-items:center;justify-content:center;padding:24px;}
+  .act-menu-mask.show{display:flex;}
+  .act-menu{background:var(--card);border-radius:16px;width:100%;max-width:320px;padding:10px;box-shadow:0 12px 32px rgba(15,23,42,.25);}
+  .act-menu .act-title{font-size:14px;font-weight:600;padding:8px 10px 12px;color:var(--sub);}
+  .act-menu button{display:block;width:100%;height:46px;border:none;background:transparent;border-radius:12px;font-size:15px;font-weight:600;cursor:pointer;text-align:left;padding:0 12px;color:var(--text);}
+  .act-menu button:active{background:var(--soft);}
+  .act-menu button.danger{color:var(--red);}
+  .act-menu .act-cancel{margin-top:6px;border-top:1px solid var(--line);text-align:center;color:var(--sub);}
   .tag{display:inline-block;background:#fef3c7;color:#b45309;font-size:11px;border-radius:6px;padding:1px 6px;margin-right:6px;}
 
   /* ===== 我的 / 个人资料 ===== */
@@ -906,6 +915,30 @@
       <div style="font-size:15px;font-weight:600;margin:22px 2px 12px;">资料申请（头像 / 昵称）</div>
       <div id="req-list"></div>
       <div id="req-empty" class="muted" style="text-align:center;padding:24px 0;display:none;">暂无待处理的资料申请</div>
+    </div>
+  </div>
+
+  <!-- 账号管理：动作菜单弹层 -->
+  <div class="act-menu-mask" id="user-menu-mask" onclick="if(event.target===this)closeUserMenu()">
+    <div class="act-menu">
+      <div class="act-title" id="user-menu-title">账号管理</div>
+      <div id="user-menu-items"></div>
+      <button class="act-cancel" onclick="closeUserMenu()">取消</button>
+    </div>
+  </div>
+
+  <!-- 账号管理：重设密码弹窗 -->
+  <div class="rename-mask" id="reset-pwd-mask">
+    <div class="rename-dialog">
+      <h3>重设密码</h3>
+      <div class="muted" style="margin-bottom:6px;" id="reset-pwd-target"></div>
+      <div class="field"><label>新密码（至少 6 位）</label><input type="password" id="reset-pwd-new" placeholder="设置新密码" autocomplete="new-password"></div>
+      <div class="field"><label>确认新密码</label><input type="password" id="reset-pwd-new2" placeholder="再次输入新密码" autocomplete="new-password"></div>
+      <div class="err" id="reset-pwd-err"></div>
+      <div class="rename-actions">
+        <button class="cancel" onclick="closeResetPwd()">取消</button>
+        <button class="ok" onclick="submitResetPwd()">保存</button>
+      </div>
     </div>
   </div>
 
@@ -3506,6 +3539,7 @@ async function loadUsers() {
     return;
   }
   if (userFilter !== "all") users = users.filter(u => u.status === userFilter);
+  state.userCache = users;   // 供动作菜单 / 重置密码弹窗回读目标账号信息
 
   if (!users.length) {
     listEl.innerHTML = "";
@@ -3521,24 +3555,20 @@ async function loadUsers() {
     const statusTag = u.status === "pending"
       ? `<span style="color:#d97706;border:1px solid #d97706;border-radius:6px;padding:1px 7px;font-size:11px;">待审核</span>`
       : `<span style="color:#16a34a;border:1px solid #16a34a;border-radius:6px;padding:1px 7px;font-size:11px;">已通过</span>`;
-    const approveBtn = u.status === "pending"
-      ? `<button class="btn primary" onclick="approveUser(${u.id})">通过</button>` : "";
-    // 仅总管理员可提拔/取消子管理员；不可操作自己与总管理员
+    // 各操作可见性：审批（总/子管理员）、提拔（仅总管理员且已通过）、重置密码（仅总管理员）、删除（按现有范围）
+    const canApprove = isManagerRole(meRole) && u.status === "pending";
     const canPromote = meRole === "super" && !isSelf && targetRole !== "super" && u.status === "active";
-    const promoteBtn = canPromote
-      ? (targetRole === "sub"
-          ? `<button class="btn outline" onclick="setUserRole(${u.id}, 'user')">取消子管理员</button>`
-          : `<button class="btn outline" onclick="setUserRole(${u.id}, 'sub')">设为子管理员</button>`)
-      : "";
-    // 删除：总管理员可删子管理员/普通用户；子管理员只能删普通用户；不可删自己与总管理员
+    const canReset = meRole === "super" && !isSelf && targetRole !== "super";
     const canDelete = !isSelf && targetRole !== "super" && (meRole === "super" || targetRole === "user");
-    const delBtn = isSelf
-      ? `<button class="btn outline" disabled style="color:#9ca3af;">当前账号</button>`
-      : canDelete
-        ? `<button class="btn outline" style="color:#dc2626;" onclick="deleteUser(${u.id})">删除</button>`
-        : "";
+    const hasAction = canApprove || canPromote || canReset || canDelete;
     const av = u.avatar ? `<img src="${avatarUrl(u.avatar)}" alt="头像">` : "👤";
     const name = u.nickname || u.username;
+    // 每行只放一个「管理」按钮；自己固定显示禁用的「当前账号」；无可操作项则不显示
+    const actionBtn = isSelf
+      ? `<button class="btn outline" disabled style="color:#9ca3af;">当前账号</button>`
+      : hasAction
+        ? `<button class="btn outline" onclick="openUserMenu(${u.id})">管理</button>`
+        : "";
     return `
     <div class="card" style="display:flex;align-items:center;gap:12px;padding:14px 16px;margin-bottom:10px;">
       <div class="avatar-circle sm">${av}</div>
@@ -3549,9 +3579,80 @@ async function loadUsers() {
         </div>
         <div class="muted" style="font-size:12px;margin-top:5px;">${u.deck_count ?? 0} 套题库 · ${escapeHtml(u.created_at || "-")}</div>
       </div>
-      <div style="display:flex;gap:8px;flex-shrink:0;">${approveBtn}${promoteBtn}${delBtn}</div>
+      <div style="display:flex;gap:8px;flex-shrink:0;">${actionBtn}</div>
     </div>`;
   }).join("");
+}
+
+// 打开某账号的动作菜单弹层（按当前身份 / 目标角色 / 状态生成可操作项）
+function openUserMenu(uid) {
+  const u = (state.userCache || []).find(x => x.id === uid);
+  if (!u) return;
+  const meRole = state.role;
+  const targetRole = u.role;
+  const canApprove = isManagerRole(meRole) && u.status === "pending";
+  const canPromote = meRole === "super" && targetRole !== "super" && u.status === "active";
+  const canReset = meRole === "super" && targetRole !== "super";
+  const canDelete = targetRole !== "super" && (meRole === "super" || targetRole === "user");
+  const name = u.nickname || u.username;
+  document.getElementById("user-menu-title").textContent = "管理：" + name;
+  const items = [];
+  if (canApprove) items.push(`<button onclick="closeUserMenu();approveUser(${u.id})">通过审核</button>`);
+  if (canPromote) {
+    const label = targetRole === "sub" ? "取消子管理员" : "设为子管理员";
+    const role = targetRole === "sub" ? "user" : "sub";
+    items.push(`<button onclick="closeUserMenu();setUserRole(${u.id}, '${role}')">${label}</button>`);
+  }
+  if (canReset) items.push(`<button onclick="closeUserMenu();openResetPwd(${u.id})">重设密码</button>`);
+  if (canDelete) items.push(`<button class="danger" onclick="closeUserMenu();deleteUser(${u.id})">删除</button>`);
+  document.getElementById("user-menu-items").innerHTML = items.join("");
+  document.getElementById("user-menu-mask").classList.add("show");
+}
+
+function closeUserMenu() {
+  document.getElementById("user-menu-mask").classList.remove("show");
+}
+
+// 当前正在重设密码的目标账号
+let resetTarget = null;
+
+// 打开重设密码弹窗
+function openResetPwd(uid) {
+  const u = (state.userCache || []).find(x => x.id === uid);
+  if (!u) return;
+  resetTarget = u;
+  document.getElementById("reset-pwd-target").textContent = "账号：" + (u.nickname || u.username);
+  document.getElementById("reset-pwd-new").value = "";
+  document.getElementById("reset-pwd-new2").value = "";
+  document.getElementById("reset-pwd-err").textContent = "";
+  document.getElementById("reset-pwd-mask").classList.add("show");
+}
+
+function closeResetPwd() {
+  document.getElementById("reset-pwd-mask").classList.remove("show");
+  resetTarget = null;
+}
+
+// 提交重设密码：只改密码哈希，账号其余资料保留
+async function submitResetPwd() {
+  if (!resetTarget) return;
+  const p1 = document.getElementById("reset-pwd-new").value;
+  const p2 = document.getElementById("reset-pwd-new2").value;
+  const errEl = document.getElementById("reset-pwd-err");
+  if (p1.length < 6) { errEl.textContent = "新密码长度不能少于 6 位"; return; }
+  if (p1 !== p2) { errEl.textContent = "两次输入的密码不一致"; return; }
+  try {
+    await api(`/api/users/${resetTarget.id}/password`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ new_password: p1 }),
+    });
+    closeResetPwd();
+    alert("密码已重置，该账号可用新密码登录");
+    await loadUsers();
+  } catch (e) {
+    errEl.textContent = "操作失败：" + e.message;
+  }
 }
 
 // 通过审核：账号置为 active，之后即可登录

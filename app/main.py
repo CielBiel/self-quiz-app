@@ -1664,6 +1664,10 @@ class RoleBody(BaseModel):
     role: str
 
 
+class ResetPwdBody(BaseModel):
+    new_password: str
+
+
 @app.get("/api/users", dependencies=[Depends(require_manager)])
 def list_users(admin: dict = Depends(require_manager)):
     """列出全部账号。"""
@@ -1731,6 +1735,24 @@ def set_user_role(uid: int, body: RoleBody, admin: dict = Depends(require_super)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     return {"ok": True, "role": body.role}
+
+
+@app.put("/api/users/{uid}/password", dependencies=[Depends(require_super)])
+def reset_user_password(uid: int, body: ResetPwdBody, admin: dict = Depends(require_super)):
+    """总管理员重置某账号密码：只改密码哈希，账号头像/昵称/题库/好友/记录等资料保留。
+    可重置子管理员与普通用户；不能重置自己，也不能改动另一个总管理员。"""
+    if uid == admin["id"]:
+        raise HTTPException(status_code=400, detail="不能重置当前登录的总管理员账号")
+    target = auth.get_user(uid)
+    if not target:
+        raise HTTPException(status_code=404, detail="账号不存在")
+    if target["role"] == auth.ROLE_SUPER:
+        raise HTTPException(status_code=403, detail="不能改动总管理员")
+    try:
+        auth.set_password(uid, body.new_password)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return {"ok": True}
 
 
 # ---------- 上传导入 ----------
