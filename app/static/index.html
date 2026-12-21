@@ -1970,6 +1970,29 @@ function shuffle(arr) {
   return arr;
 }
 
+/* 选项展示字母表：乱序后按展示位置重新编号 A/B/C/D */
+const OPT_LETTERS = "ABCDEFGH";
+
+/* 构造某题的展示选项：乱序开启时打乱顺序，并按展示位置重新编号；
+ * 每项保留原 label（提交后端判分、高亮匹配仍用原字母），newLabel 为屏幕位置字母。 */
+function buildViewOpts(q) {
+  const base = state.shuffleOptions ? shuffle([...q.options]) : [...q.options];
+  const viewOpts = base.map((o, i) => ({
+    orig: o.label,
+    newLabel: OPT_LETTERS[i] || o.label,
+    text: o.text,
+  }));
+  q._viewOpts = viewOpts;
+  return viewOpts;
+}
+
+/* 把原字母集合转换为屏幕位置字母（保持原字母出现顺序拼接）；无映射时原样返回 */
+function toViewLetters(q, letters) {
+  const map = {};
+  (q._viewOpts || []).forEach(v => { map[v.orig] = v.newLabel; });
+  return (letters || "").split("").map(ch => map[ch] || ch).join("");
+}
+
 /* 默认作答记录：未作答题后端可能不带 record，这里兜底成完整对象，
    避免渲染/重练时访问空值字段报错导致按钮"点了没反应" */
 function defaultRecord() {
@@ -2055,7 +2078,7 @@ function showAnswered(q, ans) {
     el.removeAttribute("onclick");
   });
   document.getElementById("q-answer").style.display = "block";
-  document.getElementById("q-answer").innerHTML = `正确答案 <b class="ok">${q.answer}</b>　你选择 ${ans.answer}`;
+  document.getElementById("q-answer").innerHTML = `正确答案 <b class="ok">${escapeHtml(toViewLetters(q, q.answer))}</b>　你选择 ${escapeHtml(toViewLetters(q, ans.answer))}`;
   const stat = document.getElementById("q-stat");
   stat.style.display = "flex";
   stat.innerHTML = `<span>作答 ${ans.times} 次</span><span>正确率 ${ans.accuracy}%</span>`;
@@ -2089,11 +2112,11 @@ function renderQuestion() {
   optsBox.style.display = (!isJudge && q.options.length) ? "flex" : "none";
   if (!isJudge && q.options.length) {
     const clickFn = q.type === "multi" ? "toggleMulti" : "chooseOption";
-    // 选项乱序：仅打乱展示顺序，判分仍按原标号比对；判断题不走此列表
-    const opts = state.shuffleOptions ? shuffle([...q.options]) : q.options;
-    optsBox.innerHTML = opts.map(o => `
-      <div class="opt" data-label="${o.label}" onclick="${clickFn}('${o.label}')">
-        <div class="lab">${o.label}</div><div>${o.text}</div>
+    // 乱序仅打乱展示顺序并按位置重编号；提交判分仍用原 label，判断题不走此列表
+    const viewOpts = buildViewOpts(q);
+    optsBox.innerHTML = viewOpts.map(v => `
+      <div class="opt" data-label="${v.orig}" onclick="${clickFn}('${v.orig}')">
+        <div class="lab">${v.newLabel}</div><div>${v.text}</div>
       </div>`).join("");
   }
   // 判断题：显示 对/错 按钮；先清掉上一题残留的对错/勾选样式
@@ -2166,10 +2189,11 @@ function renderReview() {
   const isJudge = q.type === "judge";
   optsBox.style.display = (!isJudge && q.options.length) ? "flex" : "none";
   if (!isJudge && q.options.length) {
-    optsBox.innerHTML = q.options.map(o => {
-      const ok = correctSet.includes(o.label);
-      return `<div class="opt locked ${ok ? "right" : ""}" data-label="${o.label}">
-        <div class="lab">${o.label}</div><div>${o.text}</div>
+    const viewOpts = buildViewOpts(q);
+    optsBox.innerHTML = viewOpts.map(v => {
+      const ok = correctSet.includes(v.orig);
+      return `<div class="opt locked ${ok ? "right" : ""}" data-label="${v.orig}">
+        <div class="lab">${v.newLabel}</div><div>${v.text}</div>
       </div>`;
     }).join("");
   }
@@ -2186,7 +2210,7 @@ function renderReview() {
   // 直接亮出正确答案
   const ans = document.getElementById("q-answer");
   ans.style.display = "block";
-  ans.innerHTML = `正确答案 <b class="ok">${q.answer}</b>`;
+  ans.innerHTML = `正确答案 <b class="ok">${escapeHtml(toViewLetters(q, q.answer))}</b>`;
 
   // 直接展开解析 / 参考答案
   const box = document.getElementById("q-analysis-box");
@@ -2263,7 +2287,7 @@ async function submitAnswer(label) {
   // 答案与统计
   const ans = document.getElementById("q-answer");
   ans.style.display = "block";
-  ans.innerHTML = `正确答案 <b class="ok">${q.answer}</b>　你选择 ${label}`;
+  ans.innerHTML = `正确答案 <b class="ok">${escapeHtml(toViewLetters(q, q.answer))}</b>　你选择 ${escapeHtml(toViewLetters(q, label))}`;
   const stat = document.getElementById("q-stat");
   stat.style.display = "flex";
   stat.innerHTML = `<span>作答 ${result.times} 次</span><span>正确率 ${result.accuracy}%</span>`;
@@ -4012,10 +4036,7 @@ function startExam() {
   exam.answers = {};
   exam.idx = 0;
 
-  // 选项乱序（仅打乱展示顺序，判分仍按原标号比对），跟随全局“选项乱序”开关
-  if (state.shuffleOptions) {
-    exam.questions.forEach(q => { q.options = shuffle([...q.options]); });
-  }
+  // 选项乱序在渲染层按需重排（buildViewOpts），不原地改动原 options，便于判分与回顾回显
 
   if (exam.timerId) clearInterval(exam.timerId);
   exam.remaining = exam.duration * 60;
@@ -4063,9 +4084,10 @@ function renderExamQuestion() {
     judgeBox.querySelectorAll(".opt").forEach(el => el.classList.toggle("sel", el.dataset.label === cur));
     return;
   }
-  optsBox.innerHTML = q.options.map(o => `
-    <div class="opt" data-label="${escapeAttr(o.label)}" onclick="examPickOption('${escapeAttr(o.label)}')">
-      <div class="lab">${escapeHtml(o.label)}</div><div>${escapeHtml(o.text)}</div>
+  const viewOpts = buildViewOpts(q);
+  optsBox.innerHTML = viewOpts.map(v => `
+    <div class="opt" data-label="${escapeAttr(v.orig)}" onclick="examPickOption('${escapeAttr(v.orig)}')">
+      <div class="lab">${escapeHtml(v.newLabel)}</div><div>${escapeHtml(v.text)}</div>
     </div>`).join("");
   const cur = exam.answers[q.id] || [];
   optsBox.querySelectorAll(".opt").forEach(el => {
@@ -4188,12 +4210,13 @@ function reviewItem(r, i) {
   const q = r.q;
   const headMap = { correct: ["答对", "var(--green)"], wrong: ["答错", "var(--red)"], unanswered: ["未答", "var(--sub)"], essay: ["主观题", "var(--sub)"] };
   const [headText, headColor] = headMap[r.status];
-  const userText = Array.isArray(r.user) ? r.user.sort().join("") : (r.user || "未作答");
+  const userRaw = Array.isArray(r.user) ? r.user.sort().join("") : (r.user || "未作答");
+  const userText = toViewLetters(q, userRaw);
   return `<div class="review-item">
     <div class="head"><span class="q-type" style="background:${headColor}">${headText}</span> 第 ${i + 1} 题 · ${TYPE_LABEL[q.type]}</div>
     <div style="font-size:16px;line-height:1.7;margin-bottom:8px;">${escapeHtml(q.content)}</div>
     <div class="muted">你的选择：${escapeHtml(userText)}</div>
-    <div class="muted">正确答案：<b style="color:var(--green)">${escapeHtml(q.answer)}</b></div>
+    <div class="muted">正确答案：<b style="color:var(--green)">${escapeHtml(toViewLetters(q, q.answer))}</b></div>
     ${q.analysis ? `<div class="analysis" style="margin:10px 0 0;"><p>${escapeHtml(q.analysis)}</p></div>` : ""}
   </div>`;
 }
