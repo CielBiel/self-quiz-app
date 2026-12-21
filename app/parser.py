@@ -155,6 +155,9 @@ def _clean_content(text: str) -> str:
     t = re.sub(r"[？?]。", "？", t)
     t = re.sub(r"。。+", "。", t)
     t = re.sub(r"[、，；：]\s*$", "", t).strip()
+    # 剥掉括号答案后残留的悬空左括号（如“…称为（”）；配对完整的“（ ）”保留
+    if t.count("（") > t.count("）") and t.endswith("（"):
+        t = t[:-1].strip()
     return t
 
 

@@ -203,10 +203,11 @@ def import_file(file_path: str, owner_id: int, deck_name: str | None = None, sou
         )
         deck_id = cur.lastrowid
 
-    # 题库内已有题干集合（含待确认题），用于跨次去重
+    # 题库内已有题干集合（含待确认题），用于跨次去重。
+    # 软删（回收站/被清掉）的旧题不参与去重，否则重传同源文件时新题会被误判为重复而跳过。
     existing_contents = {
         r["content"] for r in conn.execute(
-            "SELECT content FROM questions WHERE deck_id = ?", (deck_id,)
+            "SELECT content FROM questions WHERE deck_id = ? AND deleted_at IS NULL", (deck_id,)
         )
     }
     order_row = conn.execute(
