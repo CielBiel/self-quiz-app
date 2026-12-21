@@ -63,25 +63,47 @@ def _section_type(title: str) -> str:
         return "single"
     if "判断" in title:
         return "judge"
-    if "简答" in title:
-        return "essay"
-    if "论述" in title:
+    if "填空" in title:
+        return "blank"
+    if "计算" in title:
+        return "calc"
+    if "简答" in title or "问答" in title or "论述" in title:
         return "essay"
     return "unknown"
 
 
-def _normalize_judge(text: str) -> str:
-    """判断题答案归一为 对 / 错。
+# 判断题“对”一方的符号 / 文字取值
+_JUDGE_RIGHT = {"对", "正确", "√", "✔", "✅", "✓", "T", "t", "是", "A", "a", "Y", "y"}
+# 判断题“错”一方的符号 / 文字取值
+_JUDGE_WRONG = {"错", "错误", "×", "✘", "✗", "❌", "❎", "F", "f", "否", "B", "b", "N", "n"}
 
-    判断题选项固定为 A.对 / B.错，部分文档答案行用字母 A/B 指代，
-    一并映射：A/a → 对，B/b → 错。
+
+def _split_judge(text: str):
+    """拆分判断题答案：返回 (对/错, 括号解释)。
+
+    兼容 `×（解释…）`、`√`、`对`、`错误` 等写法；括号内解释剥离到 note，
+    答案只保留“对/错”。无法识别时答案原样返回、note 为空。
     """
-    t = text.strip()
-    if t in ("对", "正确", "√", "T", "t", "是", "A", "a"):
-        return "对"
-    if t in ("错", "错误", "×", "F", "f", "否", "B", "b"):
-        return "错"
-    return t
+    t = (text or "").strip()
+    note = ""
+    m = re.search(r"[（(](.+?)[）)]", t)
+    if m:
+        note = m.group(1).strip()
+    head = re.sub(r"[（(].*?[）)]", "", t).strip()
+    if head in _JUDGE_RIGHT:
+        return "对", note
+    if head in _JUDGE_WRONG:
+        return "错", note
+    if head and head[0] in "√✔✓✅":
+        return "对", note
+    if head and head[0] in "×✘✗❌❎":
+        return "错", note
+    return t, note
+
+
+def _normalize_judge(text: str) -> str:
+    """判断题答案归一为 对 / 错（仅答案部分，括号解释丢弃在本包装内）。"""
+    return _split_judge(text)[0]
 
 
 def _extract_judge_mark(text: str):
@@ -164,7 +186,7 @@ def parse_paragraphs(ps: List[str]) -> Tuple[List[Dict], List[str]]:
     def new_question(qtype, content):
         """新建题目字典，并对判断题提取题干句尾对错标记。"""
         q = {"type": qtype, "content": content, "options": [], "answer": "",
-             "analysis": "", "_in_answer": False}
+             "analysis": "", "_in_answer": False, "_answered": False}
         if qtype == "judge":
             mark, stem = _extract_judge_mark(q["content"])
             q["content"] = stem
@@ -271,8 +293,10 @@ def parse_paragraphs(ps: List[str]) -> Tuple[List[Dict], List[str]]:
         m_q = RE_QUESTION.match(line)
         if m_q:
             looks_like_stem = bool(re.search(r"[？?]", line))
+            # 主观题下的编号段：尚未收到答案且不像设问题干时，视为答案分点并入；
+            # 已收到答案后再遇编号行，说明是新题，走下面的关闭新建流程。
             if (current is not None and current["type"] in ("essay", "blank", "calc")
-                    and not looks_like_stem):
+                    and not current.get("_answered") and not looks_like_stem):
                 seg = re.sub(r"^\d+\s*[.．、]\s*", "", line).strip()
                 if not _is_noise_line(seg):
                     current["answer"] = (current["answer"] + "\n" + seg).strip()
@@ -287,11 +311,15 @@ def parse_paragraphs(ps: List[str]) -> Tuple[List[Dict], List[str]]:
             if raw_bracket:
                 if current["type"] == "judge":
                     if not current["answer"]:
-                        current["answer"] = _normalize_judge(raw_bracket)
+                        ans, note = _split_judge(raw_bracket)
+                        current["answer"] = ans
+                        if note:
+                            current["analysis"] = note
                 elif current["type"] == "multi":
                     current["answer"] = ",".join(sorted(set(raw_bracket.upper())))
                 else:
                     current["answer"] = raw_bracket.upper()
+                current["_answered"] = True
             continue
 
         # 5.6) 中文序号题干（论述卷库：一. / 二. …）→ 主观题下收束上一题并新建
@@ -310,22 +338,28 @@ def parse_paragraphs(ps: List[str]) -> Tuple[List[Dict], List[str]]:
             target = items[-1] if pending_split else current
             pending_split = False
             if target["type"] == "judge":
-                target["answer"] = _normalize_judge(raw)
+                ans, note = _split_judge(raw)
+                target["answer"] = ans
+                if note:
+                    target["analysis"] = (target.get("analysis", "") + "\n" + note).strip()
             elif target["type"] == "multi":
                 # 多选答案如 ACD → 拆成字母列表，入库时用逗号分隔
                 target["answer"] = ",".join(sorted(set(raw)))
             else:
                 target["answer"] = raw
+            target["_answered"] = True
             continue
 
         # 7) 主观题答案正文：题干之后的普通段落一律归入参考答案
         #    （兼容有「参考答案：」标记和无标记两种卷库；主观题没有选项，题干段后即答案段）
         if current is not None and current["type"] in ("essay", "blank", "calc"):
-            seg = re.sub(r"^(答|参考答案|参考要点)\s*[：:]\s*", "", line).strip()
+            seg = re.sub(r"^(?:【答案】|正确答案|答案)\s*[：:]?\s*", "", line).strip()
+            seg = re.sub(r"^(答|解|参考答案|参考要点)\s*[：:]\s*", "", seg).strip()
             # 去掉答案尾部孤立的作答次数噪声，如「……要求。4次」
             seg = re.sub(r"[。！？!?]\s*\d+\s*次\s*$", "。", seg).strip()
             if not _is_noise_line(seg):
                 current["answer"] = (current["answer"] + "\n" + seg).strip()
+                current["_answered"] = True
             continue
 
         # 8) 无编号题干段（格式二）：提取内嵌括号答案，括号本身不入题干
@@ -337,6 +371,7 @@ def parse_paragraphs(ps: List[str]) -> Tuple[List[Dict], List[str]]:
             if current["type"] in ("essay", "blank", "calc"):
                 # 主观题续段属参考答案，不拼进题干
                 current["answer"] = (current["answer"] + "\n" + stem).strip()
+                current["_answered"] = True
             else:
                 # 上一题还没收过选项 → 本段是题干续段（多选跨两段），拼接
                 current["content"] = (current["content"] + " " + stem).strip()
@@ -350,7 +385,10 @@ def parse_paragraphs(ps: List[str]) -> Tuple[List[Dict], List[str]]:
             if current["type"] == "judge":
                 # 题干句尾标记已填答案时不被括号答案覆盖
                 if not current["answer"]:
-                    current["answer"] = _normalize_judge(raw_ans)
+                    ans, note = _split_judge(raw_ans)
+                    current["answer"] = ans
+                    if note:
+                        current["analysis"] = note
             elif current["type"] == "multi":
                 current["answer"] = ",".join(sorted(set(raw_ans)))
             else:
@@ -408,5 +446,6 @@ def parse_paragraphs(ps: List[str]) -> Tuple[List[Dict], List[str]]:
         it.pop("_correct_label", None)
         it.pop("_has_options", None)
         it.pop("_num", None)
+        it.pop("_answered", None)
 
     return items, warnings
