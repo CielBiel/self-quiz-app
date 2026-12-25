@@ -1251,29 +1251,39 @@ DECK_SETTING_DEFAULTS = {"auto_next": "1", "shuffle_options": "1", "sound": "0",
 
 @app.get("/api/decks/{deck_id}/settings", dependencies=[Depends(auth.require_auth)])
 def get_deck_settings(deck_id: int, current: dict = Depends(auth.require_auth)):
-    """读取某题库的练习设置（本人或好友公开题库可读），缺省项给默认值。"""
+    """读取某题库的练习设置（本人或好友公开题库可读）。
+
+    合并优先级：默认值 < 题库主人配置(deck_settings) < 当前用户个人覆盖(user_deck_settings)。
+    好友在他人题库上调的设置只对自己生效，读取时用个人覆盖盖住题库配置。
+    """
     conn = database.get_conn()
     deck = _readable_deck(conn, deck_id, current["id"])
     if not deck:
         conn.close()
         raise HTTPException(status_code=404, detail="题库不存在")
-    rows = conn.execute(
+    deck_rows = conn.execute(
         "SELECT key, value FROM deck_settings WHERE deck_id=?", (deck_id,)
+    ).fetchall()
+    user_rows = conn.execute(
+        "SELECT key, value FROM user_deck_settings WHERE user_id=? AND deck_id=?",
+        (current["id"], deck_id),
     ).fetchall()
     conn.close()
     data = dict(DECK_SETTING_DEFAULTS)
-    for r in rows:
+    for r in deck_rows:
+        data[r["key"]] = r["value"]
+    for r in user_rows:
         data[r["key"]] = r["value"]
     return data
 
 
 @app.put("/api/decks/{deck_id}/settings", dependencies=[Depends(auth.require_auth)])
 def save_deck_setting(deck_id: int, body: DeckSettingBody, current: dict = Depends(auth.require_auth)):
-    """写入某题库的练习设置，仅题库主人可改。"""
+    """写入练习设置：题库主人写题库配置(deck_settings)；可读好友写到本人个人覆盖(user_deck_settings)，不改动题库。"""
     if body.key not in DECK_SETTING_KEYS:
         raise HTTPException(status_code=400, detail="不支持的设置项")
     conn = database.get_conn()
-    deck = _owned_deck(conn, deck_id, current["id"])
+    deck = _readable_deck(conn, deck_id, current["id"])
     if not deck:
         conn.close()
         raise HTTPException(status_code=404, detail="题库不存在")
@@ -1284,16 +1294,28 @@ def save_deck_setting(deck_id: int, body: DeckSettingBody, current: dict = Depen
         except (TypeError, ValueError):
             n = 3
         value = str(max(0, min(10, n)))
-    conn.execute(
-        """
-        INSERT INTO deck_settings(deck_id, key, value) VALUES(?, ?, ?)
-        ON CONFLICT(deck_id, key) DO UPDATE SET value=excluded.value
-        """,
-        (deck_id, body.key, value),
-    )
+    is_owner = deck["owner_id"] == current["id"]
+    if is_owner:
+        # 主人：写题库级配置，沿用原口径
+        conn.execute(
+            """
+            INSERT INTO deck_settings(deck_id, key, value) VALUES(?, ?, ?)
+            ON CONFLICT(deck_id, key) DO UPDATE SET value=excluded.value
+            """,
+            (deck_id, body.key, value),
+        )
+    else:
+        # 好友：写入本人在该题库上的个人覆盖，隔离不污染主人题库与其他好友
+        conn.execute(
+            """
+            INSERT INTO user_deck_settings(user_id, deck_id, key, value) VALUES(?, ?, ?, ?)
+            ON CONFLICT(user_id, deck_id, key) DO UPDATE SET value=excluded.value
+            """,
+            (current["id"], deck_id, body.key, value),
+        )
     conn.commit()
     conn.close()
-    return {"ok": True}
+    return {"ok": True, "scope": "owner" if is_owner else "user"}
 
 
 # ---------- 设置 ----------

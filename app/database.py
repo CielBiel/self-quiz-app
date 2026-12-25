@@ -187,6 +187,20 @@ def init_db() -> None:
         """
     )
 
+    # 好友个人练习设置覆盖表：好友访问他人公开题库时，练习设置只记在“本人+该题库”维度，
+    # 不改动题库主人的 deck_settings，也不影响其他好友；(user_id, deck_id, key) 唯一
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS user_deck_settings (
+            user_id  INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            deck_id  INTEGER NOT NULL REFERENCES decks(id) ON DELETE CASCADE,
+            key      TEXT NOT NULL,
+            value    TEXT,
+            PRIMARY KEY (user_id, deck_id, key)
+        )
+        """
+    )
+
     # 全局 AI（DeepSeek）配置表：API Key、复检/批改开关、接口地址、模型名、超时；(key) 唯一
     cur.execute(
         """

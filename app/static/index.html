@@ -1853,10 +1853,11 @@ async function openDeck(id, name, isOwner = true) {
   refreshResumeBox();
 }
 
-/* 按当前题库归属，显隐仅 owner 可用的入口（录题、模拟考试）；好友题库隐藏 */
+/* 按当前题库归属显隐入口：仅“录题”为 owner 专属；模拟考试、练习设置对好友开放。
+   好友的练习设置由后端记到本人个人覆盖，不改动题库主人配置。 */
 function applyDeckPermission() {
   const owner = !!state.isOwner;
-  ["f-exam", "f-add", "deck-setting-btn"].forEach(id => {
+  ["f-add"].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.style.display = owner ? "" : "none";
   });
