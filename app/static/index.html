@@ -2053,11 +2053,14 @@ function buildViewOpts(q) {
   return viewOpts;
 }
 
-/* 把原字母集合转换为屏幕位置字母（保持原字母出现顺序拼接）；无映射时原样返回 */
+/* 把原字母集合转换为屏幕位置字母；选项字母按 A,B,C,D 升序拼接，
+   判断题“对/错”等非选项字母保持原样；无映射时原样返回 */
 function toViewLetters(q, letters) {
   const map = {};
   (q._viewOpts || []).forEach(v => { map[v.orig] = v.newLabel; });
-  return (letters || "").split("").map(ch => map[ch] || ch).join("");
+  const mapped = (letters || "").split("").map(ch => map[ch] || ch);
+  mapped.sort((a, b) => OPT_LETTERS.indexOf(a) - OPT_LETTERS.indexOf(b));
+  return mapped.join("");
 }
 
 /* 解析 / 参考答案展示文本：解析为空时兜底显示答案；
