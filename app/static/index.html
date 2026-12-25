@@ -1614,7 +1614,8 @@ async function refreshDecksInEdit() {
   const decks = await api("/api/decks");
   renderDeckList(decks);
   const box = document.getElementById("deck-list");
-  box.classList.add("dragging", "edit-mode");
+  // 仅进入整理（编辑）态：显示铅笔/删除按钮；不挂 dragging，保留列表纵向滚动
+  box.classList.add("edit-mode");
   box.querySelectorAll(".qb-card").forEach(c => c.classList.add("editing"));
   showEditBar();
   bindDeckList();
@@ -1637,7 +1638,8 @@ function bindDeckList() {
     dragState.timer = setTimeout(() => {
       dragState.moved = true;
       deckEditMode = true;
-      box.classList.add("dragging", "edit-mode");
+      // 只进入整理态（显示操作按钮）；dragging（禁用页面滚动）待真正拖动时再加
+      box.classList.add("edit-mode");
       box.querySelectorAll(".qb-card").forEach(c => c.classList.add("editing"));
       card.classList.add("dragging");
       showEditBar();
@@ -1655,6 +1657,7 @@ function bindDeckList() {
       if (Math.abs(dx) + Math.abs(dy) > 10) clearTimeout(dragState.timer);
       return;
     }
+    box.classList.add("dragging");  // 真正拖动某张卡片时才禁用列表滚动
     e.preventDefault();  // 拖拽中阻止页面纵向滚动
     // 纵向落点：插到目标卡片中线之前
     const siblings = [...box.children].filter(c => c !== dragState.card);
@@ -1672,6 +1675,7 @@ function bindDeckList() {
     clearTimeout(dragState.timer);
     const wasDragging = dragState.moved;
     dragState.card && dragState.card.classList.remove("dragging");
+    box.classList.remove("dragging");  // 松手后恢复列表纵向滚动（保留整理态）
     dragState = null;
     if (wasDragging) saveDeckOrder();  // 落位后保存当前顺序
   };
