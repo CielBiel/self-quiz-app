@@ -196,6 +196,7 @@
   .quiz-tabs .tab{padding:6px 14px;border-radius:10px;font-size:13px;color:var(--sub);background:var(--soft);}
   .quiz-tabs .tab.on{background:var(--primary);color:#fff;}
   .q-type{display:inline-block;background:var(--primary);color:#fff;font-size:12px;border-radius:6px;padding:2px 8px;margin-right:8px;}
+  .q-no{font-weight:600;margin-right:2px;}  /* 题干前的题号序号（考试宝同款：序号、题干） */
   .question{padding:18px 16px;font-size:18px;line-height:1.7;}
   .opts{padding:0 16px;display:flex;flex-direction:column;gap:12px;}
   .opt{border:1.5px solid var(--line);border-radius:14px;padding:14px 16px;display:flex;gap:12px;align-items:flex-start;background:var(--card);font-size:16px;cursor:pointer;}
@@ -2100,7 +2101,7 @@ function renderQuestion() {
   state.picked = [];
 
   document.getElementById("q-content").innerHTML =
-    `<span class="q-type">${TYPE_LABEL[q.type]}</span>${q.content}`;
+    `<span class="q-type">${TYPE_LABEL[q.type]}</span><span class="q-no">${state.idx + 1}、</span>${q.content}`;
 
   // 编辑入口仅本人题库可见；好友题库隐藏
   const editBtn = document.getElementById("edit-entry-btn");
@@ -2179,7 +2180,7 @@ function renderReview() {
   state.picked = [];
 
   document.getElementById("q-content").innerHTML =
-    `<span class="q-type">${TYPE_LABEL[q.type]}</span>${q.content}`;
+    `<span class="q-type">${TYPE_LABEL[q.type]}</span><span class="q-no">${state.idx + 1}、</span>${q.content}`;
 
   const editBtn = document.getElementById("edit-entry-btn");
   if (editBtn) editBtn.style.display = state.isOwner ? "" : "none";
@@ -4069,7 +4070,7 @@ function renderExamQuestion() {
   const q = exam.questions[exam.idx];
   document.getElementById("exam-progress").textContent = `${exam.idx + 1} / ${exam.questions.length}`;
   document.getElementById("exam-content").innerHTML =
-    `<span class="q-type">${TYPE_LABEL[q.type]}</span>` + escapeHtml(q.content);
+    `<span class="q-type">${TYPE_LABEL[q.type]}</span><span class="q-no">${exam.idx + 1}、</span>` + escapeHtml(q.content);
 
   const optsBox = document.getElementById("exam-opts");
   const judgeBox = document.getElementById("exam-judge");
