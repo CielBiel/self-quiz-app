@@ -1256,6 +1256,8 @@ const state = {
   picked: [],      // 多选题当前勾选的选项标号
   wrongStreak: 3,  // 连续答对几次自动移出错题本（0=不移除）
   autoNext: true,      // 答对后自动跳下一题
+  justRemoved: false,  // 当前题刚被剔出错题本并从列表移除，翻题时不再后移序号
+  autoNextTimer: null,  // 答对自动跳转的定时器句柄，手动翻页时清除，避免与自动跳转叠加翻两次
   shuffleOptions: true,// 选项乱序（练习与考试统一生效）
   soundOn: false,      // 答题音效：答对/答错提示音，默认关闭
   theme: "day",        // 主题：day 日间 / night 夜间 / eyebrow 护眼
@@ -2053,6 +2055,9 @@ async function startPractice(mode, qtype, answerDir = null, resume = false, arra
     state.answers = {};
   }
 
+  if (state.autoNextTimer) { clearTimeout(state.autoNextTimer); state.autoNextTimer = null; }
+  state.justRemoved = false;
+  state.answered = false;
   state.questions = list;
   syncTabs();
   if (list.length === 0) { alert("当前分类下暂无题目"); return; }
@@ -2266,7 +2271,12 @@ async function submitAnswer(label) {
     q.record.is_wrong = result.is_wrong;
     q.record.streak = result.streak;
   }
-  if (result.removed) state.questions.splice(state.idx, 1);
+  if (result.removed) {
+    // 当前题达到阈值自动剔出错题本：从本轮列表移除后，当前位置即下一题，避免翻题序号错位跳过一题
+    state.questions.splice(state.idx, 1);
+    state.justRemoved = true;
+    if (state.idx >= state.questions.length) state.idx = state.questions.length - 1;
+  }
 
   // 渲染判分：正确项标绿，误选项标红（兼容单选/多选/判断）
   paintOptions(q, label);
@@ -2315,7 +2325,10 @@ async function submitAnswer(label) {
 
   // 答对：按设置决定自动跳下一题或手动翻页；答错：出现“下一题”按钮手动翻页
   if (result.correct === true) {
-    if (state.autoNext) setTimeout(nextQuestion, 1000);
+    if (state.autoNext) {
+      if (state.autoNextTimer) clearTimeout(state.autoNextTimer);
+      state.autoNextTimer = setTimeout(nextQuestion, 1000);
+    }
     else document.getElementById("next-box").style.display = "block";
   } else if (result.correct === false) {
     document.getElementById("next-box").style.display = "block";
@@ -2324,6 +2337,19 @@ async function submitAnswer(label) {
 
 /* 进入下一题；已是最后一题则跳回答题卡成绩页 */
 function nextQuestion() {
+  // 手动点击/手势翻页时，清掉尚未触发的自动跳转定时器，避免一次翻页叠加成两次
+  if (state.autoNextTimer) { clearTimeout(state.autoNextTimer); state.autoNextTimer = null; }
+
+  // 当前题刚被剔出错题本移出列表：当前位置已是下一题，不再后移序号，防止跳过中间题
+  if (state.justRemoved) {
+    state.justRemoved = false;
+    if (state.questions.length === 0) { clearProgress(state.deckId); goSheet(); return; }
+    if (state.idx < 0) state.idx = 0;
+    if (state.viewMode === "review") renderReview(); else renderQuestion();
+    go("view-quiz");
+    return;
+  }
+
   if (state.idx < state.questions.length - 1) {
     state.idx++;
     if (state.viewMode === "review") renderReview(); else renderQuestion();
@@ -2336,6 +2362,7 @@ function nextQuestion() {
 
 /* 回到上一题 */
 function prevQuestion() {
+  if (state.autoNextTimer) { clearTimeout(state.autoNextTimer); state.autoNextTimer = null; }
   if (state.idx > 0) {
     state.idx--;
     if (state.viewMode === "review") renderReview(); else renderQuestion();
@@ -2917,6 +2944,8 @@ function restartPractice() {
     }
     clearProgress(state.deckId);  // 重新练习：清除本轮进度缓存
     // 只重置本轮界面进度（答题卡回白、计数归零）；后端错题本、收藏与累计次数均保留不清
+    if (state.autoNextTimer) { clearTimeout(state.autoNextTimer); state.autoNextTimer = null; }
+    state.justRemoved = false; state.answered = false;
     state.correctCount = 0; state.wrongCount = 0; state.idx = 0;
     state.viewMode = "answer";
     state.sessionResults = {};  // 清空本轮答题卡上色记录，网格全部回白
