@@ -1021,6 +1021,17 @@ def chop_question(question_id: int, current: dict = Depends(auth.require_auth)):
     return answer_service.toggle_chop(question_id, current["id"])
 
 
+@app.post("/api/questions/{question_id}/wrong/remove", dependencies=[Depends(auth.require_auth)])
+def wrong_remove_question(question_id: int, current: dict = Depends(auth.require_auth)):
+    """把当前做题人的某道题移出错题本：仅清除错题标记，其他作答记录、收藏、斩题保留。"""
+    conn = database.get_conn()
+    if not _readable_question(conn, question_id, current["id"]):
+        conn.close()
+        raise HTTPException(status_code=404, detail="题目不存在")
+    conn.close()
+    return answer_service.remove_wrong(question_id, current["id"])
+
+
 @app.get("/api/decks/{deck_id}/sheet", dependencies=[Depends(auth.require_auth)])
 def answer_sheet(deck_id: int, current: dict = Depends(auth.require_auth)):
     """答题卡：每题对错状态，用于成绩网格；记录按当前做题人隔离。"""
