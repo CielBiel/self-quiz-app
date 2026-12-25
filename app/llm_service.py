@@ -325,3 +325,113 @@ def grade_essay(content: str, reference: str, user_answer: str, timeout: float |
         "missing": _str_list(parsed.get("missing")),
         "comment": str(parsed.get("comment", "") or "").strip(),
     }
+
+
+# ---------------------------------------------------------------------------
+# AI 题库助手（对话式建议；仅返回建议，落地由后端校验后执行）
+# ---------------------------------------------------------------------------
+
+# 题型编码与 main.py QUESTION_TYPES 对齐，这里硬编码避免循环导入
+_ASSISTANT_TYPES = ("single", "multi", "judge", "blank", "calc", "essay")
+
+_ASSISTANT_SYSTEM = """你是一个题库整理助手，帮助用户在对话中检查、修改、补充当前题库的题目。
+
+题型编码（type）：
+- single 单选；multi 多选；judge 判断（答案“对/错”）；blank 填空；calc 计算；essay 问答/简答/论述。
+
+你可以给出以下四类建议（action）：
+1. edit 修改：定位到现有题目（question_id 必须是上下文里给出的真实 id），给出整理后的题干/选项/答案/解析；
+2. delete 删除：建议删除某道现有题（question_id 真实存在），并说明原因；
+3. add 补题：按用户要求补一道新题（不要填 question_id）；
+4. suggest 提示：仅文字指出问题或参考要点，不改动题目。
+
+规则：
+- 题干、选项保留原意；选项标号按 A、B、C、D 顺序整理；判断题答案只保留“对/错”。
+- 若上下文里找不到可对应的题，不要编造 question_id；属于新增就用 add。
+- 只输出 JSON，不要额外解释文字。"""
+
+_ASSISTANT_USER_TMPL = """题库：{deck_title}
+
+当前题库题目（id｜题型｜题干｜选项｜答案｜解析）：
+{questions}
+
+用户要求：{message}
+
+输出 JSON 字段：
+- reply: 给用户的简短自然语言回复（字符串）
+- actions: 建议数组，每项：
+  - kind: edit / delete / add / suggest
+  - question_id: 现有题 id（add 时省略或为 null）
+  - reason: 这条建议的原因（字符串）
+  - question: 仅 edit/add 时给出，含 type, content, options(数组 {{"label","text"}}), answer, analysis；delete/suggest 可省略
+"""
+
+
+def _norm_assistant_question(q: dict) -> dict:
+    """规整助手返回的题目结构，字段兜底，题型与选项清洗。"""
+    qtype = str(q.get("type", "essay")).strip()
+    if qtype not in _ASSISTANT_TYPES:
+        qtype = "essay"
+    options = []
+    for opt in q.get("options", []) or []:
+        if isinstance(opt, dict) and opt.get("text"):
+            options.append({
+                "label": str(opt.get("label", "")).strip() or "A",
+                "text": str(opt["text"]).strip(),
+            })
+    return {
+        "type": qtype,
+        "content": str(q.get("content", "") or "").strip(),
+        "answer": str(q.get("answer", "") or "").strip(),
+        "analysis": str(q.get("analysis", "") or "").strip(),
+        "options": options,
+    }
+
+
+def assistant_chat(deck_title: str, questions_text: str, message: str,
+                   timeout: float | None = None) -> dict | None:
+    """
+    对话式题库助手：返回 {reply, actions}；AI 不可用 / 调用或解析失败返回 None。
+    actions 为建议列表，落地需后端二次校验归属后执行。
+    """
+    if not enabled():
+        return None
+    user = _ASSISTANT_USER_TMPL.format(
+        deck_title=deck_title or "（未命名）",
+        questions=questions_text or "（暂无题目）",
+        message=message or "",
+    )
+    messages = [
+        {"role": "system", "content": _ASSISTANT_SYSTEM},
+        {"role": "user", "content": user},
+    ]
+    text = _chat(messages, temperature=0.2, timeout=timeout)
+    if text is None:
+        return None
+    parsed = _extract_json(text)
+    if not parsed:
+        return None
+
+    raw_actions = parsed.get("actions")
+    if not isinstance(raw_actions, list):
+        raw_actions = []
+    actions: list[dict] = []
+    for a in raw_actions:
+        if not isinstance(a, dict):
+            continue
+        kind = str(a.get("kind", "")).strip()
+        if kind not in ("edit", "delete", "add", "suggest"):
+            continue
+        item: dict = {"kind": kind, "reason": str(a.get("reason", "") or "").strip()}
+        # edit/delete 必须绑定真实存在的题；add 不带 question_id
+        if kind != "add":
+            try:
+                item["question_id"] = int(a.get("question_id"))
+            except (TypeError, ValueError):
+                continue
+        q = a.get("question")
+        if isinstance(q, dict):
+            item["question"] = _norm_assistant_question(q)
+        actions.append(item)
+
+    return {"reply": str(parsed.get("reply", "") or "").strip(), "actions": actions}

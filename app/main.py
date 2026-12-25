@@ -133,6 +133,19 @@ class QuestionEditBody(BaseModel):
     options: list[OptionIn] = []
 
 
+class AssistantBody(BaseModel):
+    """AI 题库助手对话/扫描请求。"""
+    deck_id: int
+    message: str = ""
+    mode: str = "chat"   # chat 对话 / scan 一键扫描纠错
+
+
+class AssistantApplyBody(BaseModel):
+    """采纳单条 AI 建议；action 为助手返回的单条建议 dict。"""
+    deck_id: int
+    action: dict = {}
+
+
 # ---------- 鉴权与健康检查 ----------
 @app.get("/api/health")
 def health():
@@ -526,6 +539,172 @@ def backfill_suspicious(current: dict = Depends(auth.require_auth)):
     conn.commit()
     conn.close()
     return {"backfilled": count}
+
+
+# ---------- AI 题库助手（对话建议，人工确认后落地） ----------
+
+# 打包进模型上下文的题目上限，超出截断以避免超出 token 限制
+_ASSISTANT_CTX_LIMIT = 80
+
+
+def _assistant_context(conn, deck_id: int, uid: int):
+    """打包题库未删题为助手上下文文本；返回 (题库名, 题目文本)，题库不可读时名为 None。"""
+    deck = _owned_deck(conn, deck_id, uid)
+    if not deck:
+        return None, ""
+    rows = conn.execute(
+        "SELECT q.* FROM questions q WHERE q.deck_id=? AND q.deleted_at IS NULL "
+        "ORDER BY q.status, q.order_no",
+        (deck_id,),
+    ).fetchall()
+    lines = []
+    for r in rows[:_ASSISTANT_CTX_LIMIT]:
+        opts = [dict(x) for x in conn.execute(
+            "SELECT label, text FROM options WHERE question_id=? ORDER BY label", (r["id"],))]
+        opt_txt = "；".join(f'{o["label"]}.{o["text"]}' for o in opts)
+        lines.append(
+            f'[{r["id"]}|{r["type"]}] {r["content"]}｜选项: {opt_txt}｜答案: {r["answer"]}｜解析: {r["analysis"] or ""}'
+        )
+    text = "\n".join(lines)
+    if len(rows) > _ASSISTANT_CTX_LIMIT:
+        text += f"\n（仅列出前 {_ASSISTANT_CTX_LIMIT} 题，其余 {len(rows) - _ASSISTANT_CTX_LIMIT} 题未带入上下文）"
+    return deck["name"], text
+
+
+@app.post("/api/ai/assistant", dependencies=[Depends(auth.require_auth)])
+def ai_assistant(body: AssistantBody, current: dict = Depends(auth.require_auth)):
+    """AI 题库助手：基于当前题库给出修改/删除/补题/提示建议（本接口不落库）。"""
+    llm_service.refresh_config_from_db()
+    conn = database.get_conn()
+    deck_name, questions_text = _assistant_context(conn, body.deck_id, current["id"])
+    conn.close()
+    if deck_name is None:
+        raise HTTPException(status_code=404, detail="题库不存在")
+    if not llm_service.enabled():
+        raise HTTPException(status_code=400, detail="未配置 DeepSeek API Key，请到 AI 管理配置")
+
+    # scan 模式：固定让模型扫描全库找问题；chat 模式用用户输入
+    scan_prompt = "请扫描当前题库，找出题干、选项、答案疑似有误或不规范的题目，并给出修改、删除、补题或提示建议。"
+    message = scan_prompt if body.mode == "scan" else body.message
+    result = llm_service.assistant_chat(deck_name, questions_text, message)
+    if result is None:
+        raise HTTPException(status_code=502, detail="AI 调用失败，请稍后再试")
+    return result
+
+
+@app.post("/api/ai/assistant/apply", dependencies=[Depends(auth.require_auth)])
+def ai_assistant_apply(body: AssistantApplyBody, current: dict = Depends(auth.require_auth)):
+    """采纳单条 AI 建议：后端二次校验归属后落地到题库（补题进入待确认队列）。"""
+    conn = database.get_conn()
+    deck = _owned_deck(conn, body.deck_id, current["id"])
+    if not deck:
+        conn.close()
+        raise HTTPException(status_code=404, detail="题库不存在")
+
+    act = body.action or {}
+    kind = act.get("kind")
+    if kind not in ("edit", "delete", "add", "suggest"):
+        conn.close()
+        raise HTTPException(status_code=400, detail="不支持的建议类型")
+
+    # 纯提示：不改动数据
+    if kind == "suggest":
+        conn.close()
+        return {"ok": True, "applied": "suggest"}
+
+    # 补题：写入待确认队列（status=pending）
+    if kind == "add":
+        qd = act.get("question") or {}
+        qtype = (qd.get("type") or "essay").strip()
+        content = (qd.get("content") or "").strip()
+        if qtype not in QUESTION_TYPES:
+            conn.close()
+            raise HTTPException(status_code=400, detail="题型不合法")
+        if not content:
+            conn.close()
+            raise HTTPException(status_code=400, detail="题干不能为空")
+        answer = (qd.get("answer") or "").strip()
+        if qtype == "multi":
+            answer = ",".join(sorted(set(ch for ch in answer if ch.isalpha())))
+        if qtype == "judge" and answer not in ("对", "错"):
+            conn.close()
+            raise HTTPException(status_code=400, detail="判断题答案须为 对/错")
+        order_row = conn.execute(
+            "SELECT COALESCE(MAX(order_no), 0) AS m FROM questions WHERE deck_id=? AND deleted_at IS NULL",
+            (body.deck_id,),
+        ).fetchone()
+        cur = conn.execute(
+            """
+            INSERT INTO questions (deck_id, type, content, answer, analysis, order_no, status)
+            VALUES (?, ?, ?, ?, ?, ?, 'pending')
+            """,
+            (body.deck_id, qtype, content, answer,
+             (qd.get("analysis") or "").strip(), order_row["m"] + 1),
+        )
+        qid = cur.lastrowid
+        if qtype != "judge":
+            for opt in qd.get("options", []) or []:
+                if isinstance(opt, dict) and opt.get("text"):
+                    conn.execute(
+                        "INSERT INTO options (question_id, label, text) VALUES (?, ?, ?)",
+                        (qid, str(opt.get("label", "")).strip() or "A", str(opt["text"]).strip()),
+                    )
+        conn.commit()
+        conn.close()
+        return {"ok": True, "applied": "add", "id": qid}
+
+    # edit / delete：绑定现有题，宽归属校验（待确认 / 已通过均可），并限定同题库
+    try:
+        qid = int(act.get("question_id"))
+    except (TypeError, ValueError):
+        conn.close()
+        raise HTTPException(status_code=400, detail="缺少题目 id")
+    q = _owned_review(conn, qid, current["id"])
+    if not q or q["deck_id"] != body.deck_id:
+        conn.close()
+        raise HTTPException(status_code=404, detail="题目不存在")
+
+    if kind == "delete":
+        conn.execute(
+            "UPDATE questions SET deleted_at=datetime('now','localtime') WHERE id=?", (qid,),
+        )
+        conn.commit()
+        conn.close()
+        return {"ok": True, "applied": "delete", "id": qid}
+
+    # edit：整理后整体替换题干/选项/答案/解析，保留原 status
+    qd = act.get("question") or {}
+    qtype = (qd.get("type") or q["type"]).strip()
+    content = (qd.get("content") or q["content"]).strip()
+    if qtype not in QUESTION_TYPES:
+        conn.close()
+        raise HTTPException(status_code=400, detail="题型不合法")
+    if not content:
+        conn.close()
+        raise HTTPException(status_code=400, detail="题干不能为空")
+    answer = (qd.get("answer") or q["answer"]).strip()
+    if qtype == "multi":
+        answer = ",".join(sorted(set(ch for ch in answer if ch.isalpha())))
+    if qtype == "judge" and answer not in ("对", "错"):
+        conn.close()
+        raise HTTPException(status_code=400, detail="判断题答案须为 对/错")
+    analysis = (qd.get("analysis") or "").strip()
+
+    conn.execute(
+        "UPDATE questions SET type=?, content=?, answer=?, analysis=? WHERE id=?",
+        (qtype, content, answer, analysis, qid),
+    )
+    conn.execute("DELETE FROM options WHERE question_id=?", (qid,))
+    if qtype != "judge":
+        for opt in qd.get("options", []) or []:
+            if isinstance(opt, dict) and opt.get("text"):
+                conn.execute(
+                    "INSERT INTO options (question_id, label, text) VALUES (?, ?, ?)",
+                    (qid, str(opt.get("label", "")).strip() or "A", str(opt["text"]).strip()),
+                )
+    conn.commit()
+    conn.close()
+    return {"ok": True, "applied": "edit", "id": qid}
 
 
 @app.post("/api/decks", dependencies=[Depends(auth.require_auth)])

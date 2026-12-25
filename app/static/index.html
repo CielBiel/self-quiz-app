@@ -147,6 +147,42 @@
   .grade-list li{margin:3px 0;font-size:13px;}
   .grade-comment{margin-top:8px;font-size:13px;line-height:1.6;}
   #essay-input{width:100%;box-sizing:border-box;border:1px solid #e5e7eb;border-radius:12px;padding:10px 12px;font-size:14px;background:var(--card);color:var(--text);resize:vertical;}
+
+  /* ===== AI 题库助手对话面板 ===== */
+  .assistant-panel{margin-top:16px;}
+  .assistant-head{display:flex;align-items:center;gap:10px;margin-bottom:10px;}
+  .assistant-head .ah-main{flex:1;}
+  .assistant-head .ah-title{font-size:15px;font-weight:600;}
+  .assistant-head .ah-sub{font-size:12px;color:var(--sub);margin-top:2px;}
+  .assistant-head .btn{width:auto;padding:8px 12px;font-size:13px;}
+  .assistant-messages{display:flex;flex-direction:column;gap:10px;max-height:320px;overflow-y:auto;}
+  .as-msg{display:flex;flex-direction:column;gap:6px;}
+  .as-msg.user{align-items:flex-end;}
+  .as-bubble{max-width:88%;padding:10px 12px;border-radius:12px;font-size:13px;line-height:1.6;}
+  .as-msg.user .as-bubble{background:var(--primary);color:#fff;border-bottom-right-radius:4px;}
+  .as-msg.ai .as-bubble{background:var(--soft);color:var(--text);border-bottom-left-radius:4px;}
+  .as-actions{display:flex;flex-direction:column;gap:8px;}
+  .as-action{background:var(--soft);border:1px solid var(--line);border-radius:12px;padding:10px 12px;}
+  .as-action-top{display:flex;align-items:center;gap:8px;margin-bottom:6px;}
+  .as-kind{font-size:12px;font-weight:600;border-radius:6px;padding:2px 8px;flex-shrink:0;}
+  .as-kind.edit{background:var(--primary-soft);color:var(--primary);}
+  .as-kind.delete{background:var(--red-soft);color:var(--red);}
+  .as-kind.add{background:var(--green-soft);color:var(--green);}
+  .as-kind.suggest{background:var(--soft);color:var(--sub);}
+  .as-reason{font-size:12px;color:var(--sub);flex:1;line-height:1.5;}
+  .as-q{font-size:13px;line-height:1.6;}
+  .as-q .aq-row{margin-top:4px;}
+  .as-q .aq-label{color:var(--sub);font-size:12px;}
+  .as-opts{margin-top:4px;display:flex;flex-direction:column;gap:3px;}
+  .as-actions-btns{display:flex;gap:8px;margin-top:8px;}
+  .as-actions-btns button{flex:1;height:38px;border-radius:10px;font-size:13px;font-weight:600;cursor:pointer;border:none;}
+  .as-btn-ok{background:var(--primary);color:#fff;}
+  .as-btn-no{background:var(--card);color:var(--text);border:1px solid var(--line);}
+  .as-action.done .as-actions-btns{display:none;}
+  .as-status{font-size:12px;color:var(--sub);}
+  .assistant-input{display:flex;gap:8px;margin-top:12px;}
+  .assistant-input input{flex:1;height:42px;border:1.5px solid var(--line);border-radius:12px;padding:0 12px;font-size:14px;background:var(--card);color:var(--text);}
+  .assistant-input .btn{width:auto;padding:0 16px;}
   .profile-actions{display:flex;flex-direction:column;gap:10px;margin:16px;}
   /* 我的页操作白卡片（整行：左图标色块 + 标题/副标题） */
   .menu-list{display:flex;flex-direction:column;gap:10px;margin:16px;}
@@ -725,6 +761,21 @@
     <div class="section">
       <div class="pending-tip" id="review-tip">AI 复检完成，以下题目建议待人工逐条确认；确认后才会进入练习。</div>
       <div id="review-list"></div>
+      <!-- AI 题库助手：仅从具体题库进入时显示（跨库全部待确认视图隐藏） -->
+      <div class="card assistant-panel" id="assistant-panel" style="display:none;">
+        <div class="assistant-head">
+          <div class="ah-main">
+            <div class="ah-title">AI 题库助手</div>
+            <div class="ah-sub">描述要求，建议经你确认后再写入题库</div>
+          </div>
+          <button class="btn outline" id="assistant-scan" onclick="scanAssistant()">扫描纠错</button>
+        </div>
+        <div class="assistant-messages" id="assistant-messages"></div>
+        <div class="assistant-input">
+          <input id="assistant-text" placeholder="例如：核对这道题答案 / 按知识点补一道题" onkeydown="if(event.key==='Enter')sendAssistant()">
+          <button class="btn primary" onclick="sendAssistant()">发送</button>
+        </div>
+      </div>
     </div>
   </div>
 
@@ -2670,6 +2721,10 @@ let reviewFilterDeck = null;
 function goReview(deckId) {
   reviewFilterDeck = deckId || null;
   go("view-review");
+  // AI 助手仅在具体题库视图显示；跨库“全部待确认”视图隐藏
+  const panel = document.getElementById("assistant-panel");
+  if (panel) panel.style.display = reviewFilterDeck ? "" : "none";
+  resetAssistant();
   loadReview();
 }
 
@@ -2684,6 +2739,135 @@ async function loadReview() {
     if (!items.length) { box.innerHTML = `<div class="muted" style="padding:16px;">暂无待确认题 🎉</div>`; return; }
     box.innerHTML = items.map(renderReviewCard).join("");
   } catch (e) { box.innerHTML = `<div class="muted" style="padding:16px;">加载失败：${escapeHtml(e.message)}</div>`; }
+}
+
+/* ================= AI 题库助手（对话建议，确认后落地） ================= */
+// 会话仅存内存：离开待确认页 / 刷新即清空，不写数据库
+const assistantMessages = [];
+const ASSISTANT_KIND = { edit: "修改", delete: "删除", add: "补题", suggest: "提示" };
+
+// 助手只作用于当前筛选的具体题库；跨库视图不提供对话
+function currentAssistantDeckId() { return reviewFilterDeck; }
+
+function resetAssistant() {
+  assistantMessages.length = 0;
+  renderAssistant();
+}
+
+function renderAssistant() {
+  const box = document.getElementById("assistant-messages");
+  if (!box) return;
+  if (!assistantMessages.length) {
+    box.innerHTML = `<div class="muted" style="padding:4px 2px;">可以让 AI 核对答案、整理选项、补充题目或给出纠错提示。</div>`;
+    return;
+  }
+  box.innerHTML = assistantMessages.map((m, mi) => renderAssistantMsg(m, mi)).join("");
+}
+
+function renderAssistantMsg(m, mi) {
+  if (m.role === "user") {
+    return `<div class="as-msg user"><div class="as-bubble">${escapeHtml(m.reply)}</div></div>`;
+  }
+  const acts = (m.actions || []).map((a, ai) => renderAssistantAction(a, mi, ai)).join("");
+  return `<div class="as-msg ai">
+    ${m.reply ? `<div class="as-bubble">${escapeHtml(m.reply)}</div>` : ""}
+    ${acts ? `<div class="as-actions">${acts}</div>` : ""}
+  </div>`;
+}
+
+function renderAssistantAction(a, mi, ai) {
+  const kind = ASSISTANT_KIND[a.kind] || "提示";
+  const q = a.question || null;
+  let qHtml = "";
+  if (q) {
+    const opts = (q.options || []).map(o =>
+      `<div class="ao">${escapeHtml(o.label)}. ${escapeHtml(o.text)}</div>`).join("");
+    qHtml = `<div class="as-q">
+      ${q.content ? `<div class="aq-row"><span class="aq-label">题干：</span>${escapeHtml(q.content)}</div>` : ""}
+      ${opts ? `<div class="as-opts">${opts}</div>` : ""}
+      ${q.answer ? `<div class="aq-row"><span class="aq-label">答案：</span>${escapeHtml(q.answer)}</div>` : ""}
+      ${q.analysis ? `<div class="aq-row"><span class="aq-label">解析：</span>${escapeHtml(q.analysis)}</div>` : ""}
+    </div>`;
+  }
+  const status = a.state === "accepted" ? `<span class="as-status">✓ 已采纳</span>`
+    : a.state === "rejected" ? `<span class="as-status">已忽略</span>` : "";
+  const btns = a.state ? "" : `<div class="as-actions-btns">
+      <button class="as-btn-ok" onclick="applyAssistant(${mi},${ai})">采纳</button>
+      <button class="as-btn-no" onclick="dismissAssistant(${mi},${ai})">忽略</button>
+    </div>`;
+  return `<div class="as-action ${a.state || ""}">
+    <div class="as-action-top">
+      <span class="as-kind ${a.kind}">${kind}</span>
+      <span class="as-reason">${escapeHtml(a.reason || "")}</span>
+    </div>
+    ${qHtml}
+    ${status}
+    ${btns}
+  </div>`;
+}
+
+async function callAssistant(message, mode) {
+  const deckId = currentAssistantDeckId();
+  return api("/api/ai/assistant", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ deck_id: deckId, message, mode }),
+  });
+}
+
+async function sendAssistant() {
+  const input = document.getElementById("assistant-text");
+  const text = (input.value || "").trim();
+  if (!text) return;
+  assistantMessages.push({ role: "user", reply: text, actions: [] });
+  input.value = "";
+  renderAssistant();
+  await runAssistantChat(text, "chat");
+}
+
+async function scanAssistant() {
+  if (!currentAssistantDeckId()) return;
+  assistantMessages.push({ role: "user", reply: "扫描当前题库纠错", actions: [] });
+  renderAssistant();
+  await runAssistantChat("", "scan");
+}
+
+async function runAssistantChat(message, mode) {
+  const pending = { role: "ai", reply: "AI 思考中…", actions: [] };
+  assistantMessages.push(pending);
+  renderAssistant();
+  try {
+    const res = await callAssistant(message, mode);
+    pending.reply = res.reply || "已给出建议。";
+    pending.actions = (res.actions || []).map(a => ({ ...a, state: null }));
+  } catch (e) {
+    pending.reply = "AI 调用失败：" + e.message;
+    pending.actions = [];
+  }
+  renderAssistant();
+}
+
+async function applyAssistant(mi, ai) {
+  const msg = assistantMessages[mi];
+  const act = msg && msg.actions[ai];
+  if (!act || act.state) return;
+  const deckId = currentAssistantDeckId();
+  try {
+    await api("/api/ai/assistant/apply", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ deck_id: deckId, action: act }),
+    });
+    act.state = "accepted";
+    renderAssistant();
+    loadReview();  // 刷新待确认列表：补题入队、改删同步到列表
+  } catch (e) { alert("采纳失败：" + e.message); }
+}
+
+function dismissAssistant(mi, ai) {
+  const msg = assistantMessages[mi];
+  const act = msg && msg.actions[ai];
+  if (!act || act.state) return;
+  act.state = "rejected";
+  renderAssistant();
 }
 
 function renderReviewCard(it) {
