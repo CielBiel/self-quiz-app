@@ -401,7 +401,8 @@ def accept_pending(qid: int, current: dict = Depends(auth.require_auth)):
     conn.execute(
         """
         UPDATE questions SET status='approved',
-          orig_type=NULL, orig_content=NULL, orig_options=NULL, orig_answer=NULL, issue=NULL
+          orig_type=NULL, orig_content=NULL, orig_options=NULL, orig_answer=NULL, issue=NULL,
+          updated_at=datetime('now','localtime')
         WHERE id=?
         """,
         (qid,),
@@ -432,7 +433,8 @@ def accept_all_pending(deck_id: int | None = None, current: dict = Depends(auth.
     conn = database.get_conn()
     sql = """
         UPDATE questions SET status='approved',
-          orig_type=NULL, orig_content=NULL, orig_options=NULL, orig_answer=NULL, issue=NULL
+          orig_type=NULL, orig_content=NULL, orig_options=NULL, orig_answer=NULL, issue=NULL,
+          updated_at=datetime('now','localtime')
         WHERE deck_id IN (SELECT id FROM decks WHERE owner_id=?) AND status='pending' AND deleted_at IS NULL
     """
     params: list = [current["id"]]
@@ -517,7 +519,8 @@ def backfill_suspicious(current: dict = Depends(auth.require_auth)):
             """
             UPDATE questions SET type=?, content=?, answer=?, analysis=?,
               status='pending', ai_fixed=?, issue=?,
-              orig_type=?, orig_content=?, orig_options=?, orig_answer=?
+              orig_type=?, orig_content=?, orig_options=?, orig_answer=?,
+              updated_at=datetime('now','localtime')
             WHERE id=?
             """,
             (
@@ -635,8 +638,8 @@ def ai_assistant_apply(body: AssistantApplyBody, current: dict = Depends(auth.re
         ).fetchone()
         cur = conn.execute(
             """
-            INSERT INTO questions (deck_id, type, content, answer, analysis, order_no, status)
-            VALUES (?, ?, ?, ?, ?, ?, 'pending')
+            INSERT INTO questions (deck_id, type, content, answer, analysis, order_no, status, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, 'pending', datetime('now','localtime'))
             """,
             (body.deck_id, qtype, content, answer,
              (qd.get("analysis") or "").strip(), order_row["m"] + 1),
@@ -666,7 +669,7 @@ def ai_assistant_apply(body: AssistantApplyBody, current: dict = Depends(auth.re
 
     if kind == "delete":
         conn.execute(
-            "UPDATE questions SET deleted_at=datetime('now','localtime') WHERE id=?", (qid,),
+            "UPDATE questions SET deleted_at=datetime('now','localtime'), updated_at=datetime('now','localtime') WHERE id=?", (qid,),
         )
         conn.commit()
         conn.close()
@@ -691,7 +694,7 @@ def ai_assistant_apply(body: AssistantApplyBody, current: dict = Depends(auth.re
     analysis = (qd.get("analysis") or "").strip()
 
     conn.execute(
-        "UPDATE questions SET type=?, content=?, answer=?, analysis=? WHERE id=?",
+        "UPDATE questions SET type=?, content=?, answer=?, analysis=?, updated_at=datetime('now','localtime') WHERE id=?",
         (qtype, content, answer, analysis, qid),
     )
     conn.execute("DELETE FROM options WHERE question_id=?", (qid,))
@@ -850,6 +853,34 @@ def list_questions(deck_id: int, mode: str = "order", current: dict = Depends(au
     return [_load_question(r) for r in rows]
 
 
+@app.get("/api/decks/{deck_id}/cache-manifest", dependencies=[Depends(auth.require_auth)])
+def deck_cache_manifest(deck_id: int, current: dict = Depends(auth.require_auth)):
+    """题目级缓存清单：供 APP 比对本地缓存并增量拉取变更题。
+
+    口径与练习列表一致：未删除、已通过的题；返回题库更新时间、题量及每题 id + updated_at。
+    """
+    conn = database.get_conn()
+    deck = _readable_deck(conn, deck_id, current["id"])
+    if not deck:
+        conn.close()
+        raise HTTPException(status_code=404, detail="题库不存在")
+    rows = conn.execute(
+        """
+        SELECT id, updated_at FROM questions
+        WHERE deck_id=? AND deleted_at IS NULL AND status='approved'
+        ORDER BY order_no
+        """,
+        (deck_id,),
+    ).fetchall()
+    conn.close()
+    return {
+        "deck_id": deck_id,
+        "deck_updated_at": deck["updated_at"],
+        "question_count": len(rows),
+        "questions": [{"id": r["id"], "updated_at": r["updated_at"]} for r in rows],
+    }
+
+
 @app.get("/api/questions/{question_id}", dependencies=[Depends(auth.require_auth)])
 def get_question(question_id: int, current: dict = Depends(auth.require_auth)):
     """单题详情。"""
@@ -880,7 +911,7 @@ def update_question(question_id: int, body: QuestionEditBody, current: dict = De
 
     conn.execute(
         """
-        UPDATE questions SET type=?, content=?, answer=?, analysis=? WHERE id=?
+        UPDATE questions SET type=?, content=?, answer=?, analysis=?, updated_at=datetime('now','localtime') WHERE id=?
         """,
         (body.type, body.content.strip(), answer, body.analysis.strip(), question_id),
     )
@@ -906,7 +937,7 @@ def delete_question(question_id: int, current: dict = Depends(auth.require_auth)
         conn.close()
         raise HTTPException(status_code=404, detail="题目不存在")
     conn.execute(
-        "UPDATE questions SET deleted_at=datetime('now','localtime') WHERE id=?",
+        "UPDATE questions SET deleted_at=datetime('now','localtime'), updated_at=datetime('now','localtime') WHERE id=?",
         (question_id,),
     )
     conn.commit()
@@ -947,8 +978,8 @@ def add_question(deck_id: int, body: QuestionEditBody, current: dict = Depends(a
 
     cur = conn.execute(
         """
-        INSERT INTO questions (deck_id, type, content, answer, analysis, order_no)
-        VALUES (?, ?, ?, ?, ?, ?)
+        INSERT INTO questions (deck_id, type, content, answer, analysis, order_no, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, datetime('now','localtime'))
         """,
         (deck_id, body.type, content, answer, body.analysis.strip(), order_no + 1),
     )
@@ -1190,7 +1221,7 @@ def restore_trash_question(question_id: int, current: dict = Depends(auth.requir
         conn.close()
         raise HTTPException(status_code=404, detail="题目不存在")
     conn.execute("UPDATE decks SET deleted_at=NULL WHERE id=?", (q["d_id"],))
-    conn.execute("UPDATE questions SET deleted_at=NULL WHERE id=?", (question_id,))
+    conn.execute("UPDATE questions SET deleted_at=NULL, updated_at=datetime('now','localtime') WHERE id=?", (question_id,))
     conn.commit()
     conn.close()
     return {"ok": True}

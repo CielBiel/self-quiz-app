@@ -80,6 +80,7 @@ def init_db() -> None:
             orig_options TEXT,                      -- 待确认原题选项 JSON 快照
             orig_answer TEXT,                       -- 待确认原答案快照
             issue       TEXT,                        -- AI 标注的问题（如 non_question），可空
+            updated_at TEXT,                         -- 题目内容最近变更时间，供 APP 缓存增量比对
             created_at TEXT DEFAULT (datetime('now','localtime'))
         )
         """
@@ -297,6 +298,12 @@ def init_db() -> None:
             cur.execute(f"ALTER TABLE questions ADD COLUMN {snap_col} TEXT")
     if "issue" not in q_cols:
         cur.execute("ALTER TABLE questions ADD COLUMN issue TEXT")
+    if "updated_at" not in q_cols:
+        cur.execute("ALTER TABLE questions ADD COLUMN updated_at TEXT")
+        # 历史题回填：以创建时间作为版本基准，缺失则取当前时间，避免首次比对被误判为全量过期
+        cur.execute(
+            "UPDATE questions SET updated_at = COALESCE(created_at, datetime('now','localtime')) WHERE updated_at IS NULL"
+        )
 
     # ---- 旧库兼容迁移：老库 settings 表没有 owner_id 列时，重建为按账号结构并迁移旧值 ----
     setting_cols = {row["name"] for row in cur.execute("PRAGMA table_info(settings)").fetchall()}

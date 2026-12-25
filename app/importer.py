@@ -245,8 +245,8 @@ def import_file(file_path: str, owner_id: int, deck_name: str | None = None, sou
             INSERT INTO questions (
                 deck_id, type, content, answer, analysis, order_no,
                 status, ai_fixed, issue,
-                orig_type, orig_content, orig_options, orig_answer
-            ) VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?)
+                orig_type, orig_content, orig_options, orig_answer, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, datetime('now','localtime'))
             """,
             (
                 deck_id, raw["type"], raw["content"], raw["answer"], raw["analysis"],
