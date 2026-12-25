@@ -2057,6 +2057,15 @@ function toViewLetters(q, letters) {
   return (letters || "").split("").map(ch => map[ch] || ch).join("");
 }
 
+/* 解析 / 参考答案展示文本：解析为空时兜底显示答案；
+   客观题答案字母需按乱序位置换算，主观题答案为文本原样显示；已有解析原文不动 */
+function analysisText(q) {
+  if (q.analysis) return q.analysis;
+  if (!q.answer) return "（暂无解析）";
+  if (SUBJECTIVE_TYPES.includes(q.type)) return q.answer;
+  return toViewLetters(q, q.answer);
+}
+
 /* 默认作答记录：未作答题后端可能不带 record，这里兜底成完整对象，
    避免渲染/重练时访问空值字段报错导致按钮"点了没反应" */
 function defaultRecord() {
@@ -2156,7 +2165,7 @@ function showAnswered(q, ans) {
   stat.innerHTML = `<span>作答 ${ans.times} 次</span><span>正确率 ${ans.accuracy}%</span>`;
   const box = document.getElementById("q-analysis-box");
   box.style.display = "block";
-  document.getElementById("q-analysis").textContent = q.analysis || q.answer || "（暂无解析）";
+  document.getElementById("q-analysis").textContent = analysisText(q);
   document.getElementById("submit-box").style.display = "none";
   document.getElementById("next-box").style.display = "block";
 }
@@ -2287,7 +2296,7 @@ function renderReview() {
   // 直接展开解析 / 参考答案
   const box = document.getElementById("q-analysis-box");
   box.style.display = "block";
-  document.getElementById("q-analysis").textContent = q.analysis || q.answer || "（暂无解析）";
+  document.getElementById("q-analysis").textContent = analysisText(q);
 
   // 背题不计对错：隐藏本轮统计与多选提交，只保留翻题按钮
   document.getElementById("q-stat").style.display = "none";
@@ -2372,7 +2381,7 @@ async function submitAnswer(label) {
   // 解析 / 参考答案
   const box = document.getElementById("q-analysis-box");
   box.style.display = "block";
-  document.getElementById("q-analysis").textContent = q.analysis || q.answer || "（暂无解析）";
+  document.getElementById("q-analysis").textContent = analysisText(q);
 
   document.getElementById("ab-correct").textContent = state.correctCount;
   document.getElementById("ab-wrong").textContent = state.wrongCount;
