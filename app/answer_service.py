@@ -186,27 +186,6 @@ def toggle_favorite(question_id: int, user_id: int) -> dict:
     return {"is_favorite": fav}
 
 
-def remove_wrong(question_id: int, user_id: int) -> dict:
-    """
-    把当前用户的某道题移出错题本：仅清除错题标记 is_wrong，
-    保留作答次数、答对次数、连续答对计数，以及收藏、斩题状态不动。
-    :return: 是否命中记录、最新错题标记
-    """
-    conn = database.get_conn()
-    cur = conn.execute(
-        """
-        UPDATE records
-        SET is_wrong = 0, updated_at = datetime('now','localtime')
-        WHERE question_id = ? AND user_id = ?
-        """,
-        (question_id, user_id),
-    )
-    conn.commit()
-    removed = cur.rowcount > 0
-    conn.close()
-    return {"is_wrong": 0, "removed": removed}
-
-
 def toggle_chop(question_id: int, user_id: int) -> dict:
     """切换当前用户对该题的斩题状态，返回最新是否斩题。"""
     conn = database.get_conn()

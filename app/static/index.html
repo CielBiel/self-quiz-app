@@ -704,22 +704,6 @@
     </div>
   </div>
 
-  <!-- ===== 错题清单（按题型分组，逐题移出错题本） ===== -->
-  <div class="view" id="view-wrong-list">
-    <div class="topbar" style="background:var(--card);color:var(--text);">
-      <div class="row">
-        <div class="back" onclick="goParent()">‹</div>
-        <div style="font-size:17px;font-weight:600;" id="wrong-list-title">错题清单</div>
-      </div>
-    </div>
-    <div class="section">
-      <button class="btn primary" style="width:100%;" onclick="startPractice('wrong', currentWrongType)">练习本组</button>
-    </div>
-    <div class="section">
-      <div class="card" id="wrong-list"></div>
-    </div>
-  </div>
-
   <!-- ===== 我的斩题（自选重点攻克清单） ===== -->
   <div class="view" id="view-chop">
     <div class="topbar" style="background:var(--card);color:var(--text);">
@@ -1980,47 +1964,8 @@ async function openWrongHub() {
   go("view-wrong");
 }
 
-/* 当前正在查看的错题题型（错题清单页“练习本组”使用） */
-let currentWrongType = null;
-
-/* 进入某题型的错题清单：列出本组错题，可逐题移出错题本，也可一键练习本组 */
-async function enterWrongGroup(type) {
-  currentWrongType = type;
-  const g = WRONG_GROUPS.find(x => x.key === type);
-  document.getElementById("wrong-list-title").textContent = g ? g.label : "错题清单";
-  const list = await api(`/api/decks/${state.deckId}/questions?mode=wrong`);
-  const mine = list.filter(q => q.type === type);
-  const box = document.getElementById("wrong-list");
-  if (!mine.length) {
-    box.innerHTML = `<div class="chop-empty">本组暂无错题。</div>`;
-  } else {
-    box.innerHTML = mine.map(q => `
-      <div class="chop-row">
-        <div class="chop-main">
-          <span class="q-type">${TYPE_LABEL[q.type]}</span>
-          <div class="chop-text">${escapeHtml(q.content)}</div>
-        </div>
-        <button class="chop-del" title="移出错题本" onclick="removeWrong(${q.id}, this)">🗑</button>
-      </div>`).join("");
-  }
-  go("view-wrong-list");
-}
-
-/* 把单题移出错题本：仅清错题标记，作答记录、收藏、斩题保留；确认后从清单移除 */
-async function removeWrong(id, btn) {
-  if (!confirm("确定把这道题移出错题本吗？作答记录、收藏和斩题会保留。")) return;
-  await api(`/api/questions/${id}/wrong/remove`, { method: "POST" });
-  if (state.stats) {
-    state.stats.wrong_total = Math.max(0, (state.stats.wrong_total || 0) - 1);
-    if (state.stats.wrong_by_type && currentWrongType) {
-      state.stats.wrong_by_type[currentWrongType] = Math.max(0, (state.stats.wrong_by_type[currentWrongType] || 0) - 1);
-    }
-    setBadge("badge-wrong", state.stats.wrong_total);
-  }
-  btn.closest(".chop-row").remove();
-  const remain = document.querySelectorAll("#wrong-list .chop-row").length;
-  if (remain === 0) openWrongHub();  // 本组清空：返回汇总页并刷新分组计数
-}
+/* 进入某一题型的错题练习 */
+function enterWrongGroup(type) { startPractice("wrong", type); }
 
 /* 专项练习题型分组：沿用现有 6 类 */
 const CATEGORY_GROUPS = [
