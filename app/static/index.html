@@ -2038,8 +2038,11 @@ function shuffle(arr) {
 const OPT_LETTERS = "ABCDEFGH";
 
 /* 构造某题的展示选项：乱序开启时打乱顺序，并按展示位置重新编号；
- * 每项保留原 label（提交后端判分、高亮匹配仍用原字母），newLabel 为屏幕位置字母。 */
+ * 每项保留原 label（提交后端判分、高亮匹配仍用原字母），newLabel 为屏幕位置字母。
+ * 本轮内只生成一次：已存在 _viewOpts 则复用，翻题、滑回、已作答都不再重新乱序，
+ * 保证选项与答案字母在本轮内固定；新一轮重新拉题后对象是新的，会重新乱序。 */
 function buildViewOpts(q) {
+  if (q._viewOpts) return q._viewOpts;
   const base = state.shuffleOptions ? shuffle([...q.options]) : [...q.options];
   const viewOpts = base.map((o, i) => ({
     orig: o.label,
