@@ -1210,6 +1210,10 @@
     <div class="set-row">选项乱序<div class="switch on" id="ds-shuffle" onclick="toggleShuffle()"></div></div>
     <div class="set-row">答题音效<div class="switch" id="ds-sound" onclick="toggleSound()"></div></div>
     <div class="set-row">
+      <div><div>已做题不显示</div><div class="sub">仅适用于顺序和随机练习模式</div></div>
+      <div class="switch" id="ds-hide-done" onclick="toggleHideDone()"></div>
+    </div>
+    <div class="set-row">
       <div><div>连续做对几次，自动移出错题</div><div class="sub">0 表示答对也不移除</div></div>
       <div class="stepper">
         <button onclick="stepWrongStreak(-1)">−</button>
@@ -1260,6 +1264,7 @@ const state = {
   autoNextTimer: null,  // 答对自动跳转的定时器句柄，手动翻页时清除，避免与自动跳转叠加翻两次
   shuffleOptions: true,// 选项乱序（练习与考试统一生效）
   soundOn: false,      // 答题音效：答对/答错提示音，默认关闭
+  hideDone: false,     // 已做题不显示：顺序/随机练习中排除答过一次的题（含答错），默认关闭
   theme: "day",        // 主题：day 日间 / night 夜间 / eyebrow 护眼
   fontSize: "md",      // 字号：sm 小号 / md 标准 / lg 大号
   qtype: null,     // 当前练习限定的题型（错题分组 / 专项练习进入时使用）
@@ -2026,6 +2031,11 @@ async function startPractice(mode, qtype, answerDir = null, resume = false, arra
   // 兜底：每题补全 record 字段，杜绝空值
   list.forEach(q => { q.record = Object.assign(defaultRecord(), q.record || {}); });
 
+  // 已做题不显示：仅顺序/随机主入口生效（专项练习带 qtype、错题/收藏/斩题/模拟考试均不排除）
+  // 判定口径：答过一次即排除（times≥1，含答错）；开关关闭时不过滤
+  const hideDoneActive = state.hideDone && !state.qtype && (mode === "order" || mode === "random");
+  if (hideDoneActive) list = list.filter(q => (q.record.times || 0) <= 0);
+
   let restored = false;
   if (resume) {
     const p = loadProgress(state.deckId);
@@ -2060,7 +2070,7 @@ async function startPractice(mode, qtype, answerDir = null, resume = false, arra
   state.answered = false;
   state.questions = list;
   syncTabs();
-  if (list.length === 0) { alert("当前分类下暂无题目"); return; }
+  if (list.length === 0) { alert(hideDoneActive ? "暂无未做题目" : "当前分类下暂无题目"); return; }
   renderQuestion();
   go("view-quiz");
 }
@@ -3070,6 +3080,8 @@ function syncDeckSettingUI() {
   if (sh) sh.classList.toggle("on", state.shuffleOptions);
   const sd = document.getElementById("ds-sound");
   if (sd) sd.classList.toggle("on", state.soundOn);
+  const hd = document.getElementById("ds-hide-done");
+  if (hd) hd.classList.toggle("on", state.hideDone);
   const ws = document.getElementById("ds-wrong-num");
   if (ws) ws.textContent = state.wrongStreak;
 }
@@ -3118,6 +3130,7 @@ async function loadDeckSettings() {
     state.autoNext = s.auto_next !== "0";
     state.shuffleOptions = s.shuffle_options !== "0";
     state.soundOn = s.sound === "1";
+    state.hideDone = s.hide_done === "1";
     syncDeckSettingUI();
   } catch (e) { /* 拉取失败时保持本地兜底默认 */ }
 }
@@ -3158,6 +3171,12 @@ function toggleSound() {
   saveDeckSetting("sound", state.soundOn ? "1" : "0");
   syncDeckSettingUI();
   if (state.soundOn) playCorrect();  // 打开时试听一声提示音
+}
+
+function toggleHideDone() {
+  state.hideDone = !state.hideDone;
+  saveDeckSetting("hide_done", state.hideDone ? "1" : "0");
+  syncDeckSettingUI();
 }
 
 function setTheme(theme) {

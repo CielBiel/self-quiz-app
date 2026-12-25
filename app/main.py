@@ -1066,8 +1066,8 @@ def empty_trash(current: dict = Depends(auth.require_auth)):
 
 
 # 题库练习设置：按题库独立保存；键白名单与缺省值
-DECK_SETTING_KEYS = {"auto_next", "shuffle_options", "sound", "wrong_remove_streak"}
-DECK_SETTING_DEFAULTS = {"auto_next": "1", "shuffle_options": "1", "sound": "0", "wrong_remove_streak": "3"}
+DECK_SETTING_KEYS = {"auto_next", "shuffle_options", "sound", "wrong_remove_streak", "hide_done"}
+DECK_SETTING_DEFAULTS = {"auto_next": "1", "shuffle_options": "1", "sound": "0", "wrong_remove_streak": "3", "hide_done": "0"}
 
 
 @app.get("/api/decks/{deck_id}/settings", dependencies=[Depends(auth.require_auth)])
