@@ -130,6 +130,7 @@ self-quiz-app/
 | PUT | `/api/decks/order` | 保存题库拖拽顺序，body `{order: [题库id, …]}` |
 | DELETE | `/api/decks/{deck_id}` | 整套删除题库（题目 / 选项 / 记录级联删除） |
 | GET | `/api/decks/{deck_id}/questions?mode=order\|wrong\|favorite` | 题库题目列表（顺序 / 错题 / 收藏） |
+| GET | `/api/decks/{deck_id}/cache-manifest` | 题目级缓存清单（题库更新时间 + 每题 id/updated_at），供 App 比对本地缓存增量更新 |
 | GET | `/api/questions/{question_id}` | 单题详情 |
 | PUT | `/api/questions/{question_id}` | 保存题目编辑（题型/题干/选项/答案/解析） |
 | DELETE | `/api/questions/{question_id}` | 删除题目 |
