@@ -226,7 +226,8 @@ def import_files(files: list[dict], owner_id: int, deck_name: str | None = None,
     :param deck_id: 指定已有题库 id，传入后新题追加进该题库（需已校验归属）
     :return: 导入结果统计与警告
     """
-    grouped: list[tuple[dict, str | None]] = []
+    grouped: list[tuple[dict, str | None, str]] = []
+    unrecognized_files: list[str] = []
     warnings: list[str] = []
     total_parsed = 0
 
@@ -240,8 +241,19 @@ def import_files(files: list[dict], owner_id: int, deck_name: str | None = None,
         warnings.extend(warns)
         total_parsed += len(items)
         image_rel = f.get("image_rel")
-        for it in items:
-            grouped.append((it, image_rel))
+        if items:
+            for it in items:
+                grouped.append((it, image_rel, ""))
+        elif image_rel:
+            # 图片未能自动拆出题：兜底留一条待人工补录记录并挂原图，便于在待确认页对照原图手动补录或驳回
+            grouped.append(({
+                "type": "unknown",
+                "content": f"【待人工补录】{f['source']}",
+                "options": [],
+                "answer": "",
+                "analysis": "",
+            }, image_rel, "unrecognized"))
+            unrecognized_files.append(f["source"])
 
     fallback_source = files[0]["source"] if files else "题库"
     if not grouped:
@@ -279,7 +291,7 @@ def import_files(files: list[dict], owner_id: int, deck_name: str | None = None,
     skipped = 0
     pending_items: list = []
 
-    for it, image_rel in grouped:
+    for it, image_rel, issue in grouped:
         raw = {
             "type": it["type"],
             "content": it["content"],
@@ -306,7 +318,7 @@ def import_files(files: list[dict], owner_id: int, deck_name: str | None = None,
             """,
             (
                 deck_id, raw["type"], raw["content"], raw["answer"], raw["analysis"],
-                order_no, 0, "", image_rel,
+                order_no, 0, issue, image_rel,
                 raw["type"], raw["content"], orig_options, raw["answer"],
             ),
         )
@@ -319,7 +331,9 @@ def import_files(files: list[dict], owner_id: int, deck_name: str | None = None,
                     (question_id, opt["label"], opt["text"]),
                 )
         existing_contents.add(raw["content"])
-        pending_items.append((question_id, raw))
+        # 未识别兜底条目不交 AI 复检，保留原图与占位题干等待人工补录
+        if issue != "unrecognized":
+            pending_items.append((question_id, raw))
         imported += 1
 
     conn.execute(
@@ -340,6 +354,8 @@ def import_files(files: list[dict], owner_id: int, deck_name: str | None = None,
         "ai_reviewed": 0,
         "skipped_duplicate": skipped,
         "existing": len(existing_contents),
+        "unrecognized": len(unrecognized_files),
+        "unrecognized_files": unrecognized_files,
         "warnings": warnings,
     }
 

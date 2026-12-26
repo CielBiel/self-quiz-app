@@ -826,6 +826,7 @@ def _load_question(q) -> dict:
         "answer": q["answer"],
         "analysis": q["analysis"],
         "note": q["note"],
+        "image_path": q["image_path"] if "image_path" in q.keys() else None,
         "options": options,
         "record": {
             "times": _num("times"),

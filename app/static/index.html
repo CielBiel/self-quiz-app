@@ -140,6 +140,7 @@
   .review-block{margin-top:10px;}
   .review-block h5{font-size:13px;color:var(--sub);margin:0 0 6px;font-weight:600;}
   .review-img{max-width:100%;border-radius:10px;margin-top:6px;}
+  .q-img{max-width:100%;border-radius:10px;margin-top:10px;display:block;}
   .review-orig{background:#f5f6f8;border-radius:10px;padding:10px 12px;margin-top:10px;font-size:13px;color:var(--sub);}
   .review-opts{display:flex;flex-direction:column;gap:6px;}
   .review-opts .ro{display:flex;gap:8px;}
@@ -2240,8 +2241,9 @@ function renderQuestion() {
   state.answered = !!ans;
   state.picked = [];
 
+  const qImg = q.image_path ? `<img class="q-img" src="${q.image_path}" alt="题目原图">` : "";
   document.getElementById("q-content").innerHTML =
-    `<span class="q-type">${TYPE_LABEL[q.type]}</span><span class="q-no">${state.idx + 1}、</span>${q.content}`;
+    `<span class="q-type">${TYPE_LABEL[q.type] || "未知"}</span><span class="q-no">${state.idx + 1}、</span>${q.content}${qImg}`;
 
   // 编辑入口仅本人题库可见；好友题库隐藏
   const editBtn = document.getElementById("edit-entry-btn");
@@ -2319,8 +2321,9 @@ function renderReview() {
   state.answered = true;
   state.picked = [];
 
+  const qImg = q.image_path ? `<img class="q-img" src="${q.image_path}" alt="题目原图">` : "";
   document.getElementById("q-content").innerHTML =
-    `<span class="q-type">${TYPE_LABEL[q.type]}</span><span class="q-no">${state.idx + 1}、</span>${q.content}`;
+    `<span class="q-type">${TYPE_LABEL[q.type] || "未知"}</span><span class="q-no">${state.idx + 1}、</span>${q.content}${qImg}`;
 
   const editBtn = document.getElementById("edit-entry-btn");
   if (editBtn) editBtn.style.display = state.isOwner ? "" : "none";
@@ -4248,12 +4251,15 @@ async function doImport() {
     }
     const r = await resp.json();
     const warns = (r.warnings || []).map(w => `<div class="w">${escapeHtml(w)}</div>`).join("");
+    const unrec = r.unrecognized || 0;
+    const unrecFiles = (r.unrecognized_files || []).map(f => `<div class="w">${escapeHtml(f)}</div>`).join("");
     const attach = !!state.importAttachDeckId;
     const targetName = attach ? (state.deckName || r.name || "当前题库") : (r.name || "未命名");
     box.innerHTML = `
       <div class="result-line">✅ ${attach ? "已追加到" : "已导入题库"}《${escapeHtml(targetName)}》</div>
-      <div class="result-line">解析 ${r.parsed} 题 · 待确认 ${r.imported} 题 · 跳过重复 ${r.skipped_duplicate} 题${r.existing ? ` · 题库原有 ${r.existing} 题` : ""}</div>
+      <div class="result-line">解析 ${r.parsed} 题 · 待确认 ${r.imported} 题${unrec ? ` · 未识别 ${unrec} 张` : ""} · 跳过重复 ${r.skipped_duplicate} 题${r.existing ? ` · 题库原有 ${r.existing} 题` : ""}</div>
       <div class="result-line" style="font-size:12px;color:var(--sub);">新题已进入「待确认」队列，后台正在复检规整，稍后到待确认页刷新即可看到结果；人工确认后才会出现在练习中。</div>
+      ${unrec ? `<div class="result-line" style="font-size:12px;color:var(--sub);">以下图片未能自动拆题，已在待确认队列挂出原图，可对照原图手动补录或驳回：</div><div class="warn-list">${unrecFiles}</div>` : ""}
       ${warns ? `<div class="warn-list">${warns}</div>` : ""}`;
     if (attach) { goDeck(); } else { await goHome(); }
   } catch (e) {
