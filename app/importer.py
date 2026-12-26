@@ -216,12 +216,14 @@ def _resolve_deck(conn, owner_id: int, deck_name: str | None, fallback_source: s
     return cur.lastrowid, name, fallback_source
 
 
-def import_files(files: list[dict], owner_id: int, deck_name: str | None = None) -> dict:
+def import_files(files: list[dict], owner_id: int, deck_name: str | None = None,
+                deck_id: int | None = None) -> dict:
     """
     多文件合并导入：一批文件解析后归入同一个题库，新题先进入待确认状态。
     :param files: [{path, source, image_rel}]，image_rel 为该文件对应原图可访问路径（可空）
     :param owner_id: 归属账号 id
-    :param deck_name: 题库名称，为空则按来源文件名
+    :param deck_name: 题库名称，为空则按来源文件名；与 deck_id 同时存在时以 deck_id 为准
+    :param deck_id: 指定已有题库 id，传入后新题追加进该题库（需已校验归属）
     :return: 导入结果统计与警告
     """
     grouped: list[tuple[dict, str | None]] = []
@@ -250,7 +252,17 @@ def import_files(files: list[dict], owner_id: int, deck_name: str | None = None)
         }
 
     conn = database.get_conn()
-    deck_id, name, source = _resolve_deck(conn, owner_id, deck_name, fallback_source)
+    if deck_id is not None:
+        row = conn.execute(
+            "SELECT * FROM decks WHERE id=? AND owner_id=? AND deleted_at IS NULL",
+            (deck_id, owner_id),
+        ).fetchone()
+        if not row:
+            conn.close()
+            raise ValueError("指定的题库不存在或无权操作")
+        deck_id, name, source = row["id"], row["name"], row["source"]
+    else:
+        deck_id, name, source = _resolve_deck(conn, owner_id, deck_name, fallback_source)
 
     # 题库内已有题干集合（含待确认题），用于跨次去重；软删旧题不参与
     existing_contents = {

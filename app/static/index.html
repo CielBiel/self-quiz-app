@@ -109,6 +109,11 @@
   .act-menu button:active{background:var(--soft);}
   .act-menu button.danger{color:var(--red);}
   .act-menu .act-cancel{margin-top:6px;border-top:1px solid var(--line);text-align:center;color:var(--sub);}
+  .act-menu .act-opt{display:flex;align-items:center;gap:12px;text-align:left;height:auto;padding:12px;}
+  .act-menu .act-opt .ao-icon{font-size:22px;flex-shrink:0;}
+  .act-menu .act-opt .ao-main{flex:1;min-width:0;}
+  .act-menu .act-opt .ao-title{font-size:15px;font-weight:600;color:var(--text);}
+  .act-menu .act-opt .ao-sub{font-size:12px;color:var(--sub);font-weight:400;margin-top:2px;line-height:1.4;}
   .tag{display:inline-block;background:#fef3c7;color:#b45309;font-size:11px;border-radius:6px;padding:1px 6px;margin-right:6px;}
 
   /* ===== 我的 / 个人资料 ===== */
@@ -596,7 +601,7 @@
         <div class="f" onclick="openChopHub()"><div class="fic">✂️</div><div class="fn">我的斩题</div><div class="badge hide" id="badge-chop">0</div></div>
         <div class="f big blue" id="f-exam" onclick="openExamSetup()"><div class="fic">✅</div><div class="fn">模拟考试</div></div>
         <div class="f" onclick="goSheet()"><div class="fic">🔢</div><div class="fn">答题卡</div></div>
-        <div class="f" id="f-add" onclick="goAddQuestion()"><div class="fic">✏️</div><div class="fn">录题</div></div>
+        <div class="f" id="f-add" onclick="openEntryPicker()"><div class="fic">✏️</div><div class="fn">录题</div></div>
       </div>
     </div>
   </div>
@@ -986,6 +991,28 @@
     </div>
   </div>
 
+  <!-- 录题入口：录入题库（批量导入）/ 录入题目（手动）二选一 -->
+  <div class="act-menu-mask" id="entry-picker-mask" onclick="if(event.target===this)closeEntryPicker()">
+    <div class="act-menu">
+      <div class="act-title">选择录入方式</div>
+      <button class="act-opt" onclick="pickEntryImport()">
+        <div class="ao-icon">📤</div>
+        <div class="ao-main">
+          <div class="ao-title">录入题库</div>
+          <div class="ao-sub">批量导入 Word / Excel / PDF / TXT / 图片</div>
+        </div>
+      </button>
+      <button class="act-opt" onclick="pickEntryManual()">
+        <div class="ao-icon">✏️</div>
+        <div class="ao-main">
+          <div class="ao-title">录入题目</div>
+          <div class="ao-sub">手动录入单道题，存入当前题库</div>
+        </div>
+      </button>
+      <button class="act-cancel" onclick="closeEntryPicker()">取消</button>
+    </div>
+  </div>
+
   <!-- 账号管理：重设密码弹窗 -->
   <div class="rename-mask" id="reset-pwd-mask">
     <div class="rename-dialog">
@@ -1053,7 +1080,7 @@
     <div class="topbar" style="background:var(--card);color:var(--text);">
       <div class="row">
         <div class="back" onclick="goParent()">‹</div>
-        <div style="font-size:17px;font-weight:600;">上传题库</div>
+        <div style="font-size:17px;font-weight:600;" id="import-title">上传题库</div>
       </div>
     </div>
     <div class="section">
@@ -1065,7 +1092,7 @@
           <div class="type-chip"><div class="ti">📝</div>TXT</div>
           <div class="type-chip"><div class="ti">🖼️</div>图片</div>
         </div>
-        <div class="field">
+        <div class="field" id="import-name-field">
           <label>题库名称（可留空，默认按文件名自动命名）</label>
           <input type="text" id="import-deck-name" maxlength="30" placeholder="例如：工业分析技术">
         </div>
@@ -1312,6 +1339,7 @@ const state = {
   avatar: "",         // 当前已生效头像文件名
   deckId: null,
   deckName: "",
+  importAttachDeckId: null,  // 上传页追加模式：非空表示新题归入当前题库，null 表示新建题库
   isOwner: true,   // 当前题库是否本人所有；好友公开题库为 false，隐藏录题/编辑/删除/改名等入口
   questions: [],   // 当前练习的题目数组
   idx: 0,
@@ -4031,7 +4059,8 @@ async function rejectProfileRequest(id) {
 let importFiles = [];
 const IMPORT_IMG_EXT = ["jpg", "jpeg", "png", "webp"];
 
-function goImport() {
+function goImport(attachDeckId) {
+  state.importAttachDeckId = attachDeckId || null;
   importFiles = [];
   document.getElementById("import-file").value = "";
   document.getElementById("import-deck-name").value = "";
@@ -4039,7 +4068,27 @@ function goImport() {
   const box = document.getElementById("import-result");
   box.style.display = "none";
   box.innerHTML = "";
+  const attach = !!state.importAttachDeckId;
+  document.getElementById("import-title").textContent = attach ? "录入题库" : "上传题库";
+  document.getElementById("import-name-field").style.display = attach ? "none" : "block";
   go("view-import");
+}
+
+/* 录题二选一弹窗：录入题库（批量导入，归入当前题库）/ 录入题目（手动单题） */
+function openEntryPicker() {
+  if (!state.deckId) { alert("请先选择题库"); return; }
+  document.getElementById("entry-picker-mask").classList.add("show");
+}
+function closeEntryPicker() {
+  document.getElementById("entry-picker-mask").classList.remove("show");
+}
+function pickEntryImport() {
+  closeEntryPicker();
+  goImport(state.deckId);
+}
+function pickEntryManual() {
+  closeEntryPicker();
+  goAddQuestion();
 }
 
 function triggerImportPick() { document.getElementById("import-file").click(); }
@@ -4108,8 +4157,12 @@ async function doImport() {
   const box = document.getElementById("import-result");
   const fd = new FormData();
   for (const f of importFiles) fd.append("files", f);
-  const deckName = document.getElementById("import-deck-name").value.trim();
-  if (deckName) fd.append("deck_name", deckName);
+  if (state.importAttachDeckId) {
+    fd.append("deck_id", state.importAttachDeckId);
+  } else {
+    const deckName = document.getElementById("import-deck-name").value.trim();
+    if (deckName) fd.append("deck_name", deckName);
+  }
 
   box.style.display = "block";
   box.innerHTML = `<div class="result-line">正在导入，图片 / PDF 识别较慢，请稍候…</div>`;
@@ -4130,12 +4183,14 @@ async function doImport() {
     }
     const r = await resp.json();
     const warns = (r.warnings || []).map(w => `<div class="w">${escapeHtml(w)}</div>`).join("");
+    const attach = !!state.importAttachDeckId;
+    const targetName = attach ? (state.deckName || r.name || "当前题库") : (r.name || "未命名");
     box.innerHTML = `
-      <div class="result-line">✅ 已导入题库《${escapeHtml(r.name || "未命名")}》</div>
+      <div class="result-line">✅ ${attach ? "已追加到" : "已导入题库"}《${escapeHtml(targetName)}》</div>
       <div class="result-line">解析 ${r.parsed} 题 · 待确认 ${r.imported} 题 · 跳过重复 ${r.skipped_duplicate} 题${r.existing ? ` · 题库原有 ${r.existing} 题` : ""}</div>
       <div class="result-line" style="font-size:12px;color:var(--sub);">新题已进入「待确认」队列，后台正在复检规整，稍后到待确认页刷新即可看到结果；人工确认后才会出现在练习中。</div>
       ${warns ? `<div class="warn-list">${warns}</div>` : ""}`;
-    await goHome();
+    if (attach) { goDeck(); } else { await goHome(); }
   } catch (e) {
     clearTimeout(timer);
     box.innerHTML = `<div class="w">${escapeHtml(e.name === "AbortError" ? "导入超时，请稍后到待确认页查看结果" : e.message)}</div>`;

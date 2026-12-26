@@ -2001,13 +2001,29 @@ IMPORT_DOC_MAX_BYTES = 20 * 1024 * 1024
 async def upload_import_files(
     files: list[UploadFile] = File(...),
     deck_name: str = Form(""),
+    deck_id: int | None = Form(None),
     current: dict = Depends(auth.require_auth),
 ):
-    """多文件合并导入：Word/Excel/TXT/PDF/图片归入同一题库，新题先进入待确认。"""
+    """多文件合并导入：Word/Excel/TXT/PDF/图片归入同一题库，新题先进入待确认。
+
+    传 deck_id 时把新题追加进该已有题库（校验归属本人未删题库）；否则按题库名/文件名新建。
+    """
     if not files:
         raise HTTPException(status_code=400, detail="请先选择要导入的文件")
     if len(files) > IMPORT_MAX_FILES:
         raise HTTPException(status_code=400, detail=f"一次最多导入 {IMPORT_MAX_FILES} 个文件，请分批导入")
+
+    target_deck_id = None
+    if deck_id is not None:
+        conn = database.get_conn()
+        row = conn.execute(
+            "SELECT * FROM decks WHERE id=? AND owner_id=? AND deleted_at IS NULL",
+            (deck_id, current["id"]),
+        ).fetchone()
+        conn.close()
+        if not row:
+            raise HTTPException(status_code=404, detail="题库不存在或无权操作")
+        target_deck_id = row["id"]
 
     batch = time.strftime("%Y%m%d%H%M%S") + "_" + os.urandom(3).hex()
     img_dir = UPLOAD_DIR / "imports" / batch
@@ -2037,7 +2053,11 @@ async def upload_import_files(
                 tmp_paths.append(tmp_path)
                 saved.append({"path": tmp_path, "source": f.filename, "image_rel": None})
 
-        result = importer.import_files(saved, current["id"], deck_name=deck_name.strip() or None)
+        result = importer.import_files(
+            saved, current["id"],
+            deck_name=deck_name.strip() or None,
+            deck_id=target_deck_id,
+        )
         return result
     finally:
         for p in tmp_paths:
