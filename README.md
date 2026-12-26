@@ -109,7 +109,8 @@ self-quiz-app/
 
 ## 导入题库
 
-- 网页端：登录后调用上传接口 `POST /api/import`（上传 .docx）。
+- 网页端：登录后调用上传接口 `POST /api/import/files`（多文件合并导入，支持 .docx / .xlsx / .txt / .pdf / 图片 .jpg .jpeg .png .webp，可附题库名）；旧版单文件接口 `POST /api/import` 保留兼容。
+- 图片 / 扫描件 PDF 由本地 RapidOCR 识别成文字后再走规则解析；识别结果先进待确认队列，人工核对采纳后才进入练习。
 - 命令行：运行 `python import_sample.py` 导入指定 Word 文件。
 - 解析规则（兼容多种排版）：
   - 编号式：题干「数字.」开头；选项「A.」开头；客观题「【答案】X」；主观题题干段之后的段落归入参考答案（有无「参考答案/参考要点：」标记均可），并剥离「答：」前缀。
@@ -149,7 +150,8 @@ self-quiz-app/
 | GET | `/api/users/{uid}/profile` | 他人公开主页（公开题库 + 按隐私开关可见的统计） |
 | GET | `/api/settings` | 读取设置项（敏感键不下发） |
 | PUT | `/api/settings` | 保存设置项 |
-| POST | `/api/import` | 上传 Word 题库并解析入库 |
+| POST | `/api/import` | 上传单文件 Word/Excel 题库并解析入库（兼容旧版） |
+| POST | `/api/import/files` | 多文件合并导入：Word/Excel/TXT/PDF/图片，归入同一题库 |
 
 ## 数据同步说明
 
