@@ -37,6 +37,9 @@ def _needs_review(raw: dict) -> bool:
     stem = (raw.get("content") or "").strip()
     if not stem:
         return True
+    # 截图题（除纯解答页外）一律交 AI 复核题型与拆分，纠正计算题被误判成选择题
+    if raw.get("source") == "screenshot":
+        return raw.get("issue") != "answer_only"
     if t in ("", "unknown"):
         return True
     if t in ("single", "multi"):
@@ -77,6 +80,8 @@ def _parse_source(file_path: str):
         from . import screenshot_parser
         items, warns = screenshot_parser.parse_screenshot(file_path)
         if items:
+            for it in items:
+                it.setdefault("source", "screenshot")
             return items, warns
         # 截图层拆不出有效题（纸质 / 纯文档截图等）：回退通用规则解析
         from . import ocr_service
@@ -90,7 +95,8 @@ def _review_one(raw: dict) -> dict:
     """
     对规则解析结果做一次 AI 复检。
     返回 {type, content, options, answer, analysis, issue, ai_fixed}；
-    答案一律以源文件为准，不采信模型输出。AI 不可用则降级返回规则结果。
+    客观题答案以源文件为准，主观题（计算/问答/填空）答案取模型从 OCR 提取的解答过程。
+    AI 不可用则降级返回规则结果。
     """
     base = {
         "type": raw["type"],
@@ -98,7 +104,7 @@ def _review_one(raw: dict) -> dict:
         "options": raw["options"],
         "answer": raw["answer"],
         "analysis": raw.get("analysis", "") or "",
-        "issue": "",
+        "issue": raw.get("issue", "") or "",
         "ai_fixed": 0,
     }
     # 规则解析正常的题不调用 AI，直接沿用规则结果，避免大片改写
@@ -118,11 +124,14 @@ def _review_one(raw: dict) -> dict:
         "content": reviewed["content"],
         "options": reviewed["options"],
         "analysis": reviewed["analysis"],
-        "issue": reviewed["issue"],
+        "issue": reviewed["issue"] or base["issue"],
         "ai_fixed": 1,
     })
-    # 答案以源文件为准，覆盖模型输出
-    base["answer"] = raw["answer"]
+    # 客观题答案以源文件为准；主观题答案用模型提取的解答过程
+    if reviewed["type"] in ("calc", "essay", "blank"):
+        base["answer"] = reviewed["answer"]
+    else:
+        base["answer"] = raw["answer"]
     return base
 
 
@@ -243,7 +252,7 @@ def import_files(files: list[dict], owner_id: int, deck_name: str | None = None,
         image_rel = f.get("image_rel")
         if items:
             for it in items:
-                grouped.append((it, image_rel, ""))
+                grouped.append((it, image_rel, it.get("issue", "") or ""))
         elif image_rel:
             # 图片未能自动拆出题：兜底留一条待人工补录记录并挂原图，便于在待确认页对照原图手动补录或驳回
             grouped.append(({
@@ -298,6 +307,9 @@ def import_files(files: list[dict], owner_id: int, deck_name: str | None = None,
             "options": it["options"],
             "answer": it["answer"],
             "analysis": it.get("analysis", "") or "",
+            "source": it.get("source", ""),
+            "raw_text": it.get("raw_text", "") or "",
+            "issue": issue,
         }
         if not raw["content"]:
             skipped += 1
@@ -331,8 +343,8 @@ def import_files(files: list[dict], owner_id: int, deck_name: str | None = None,
                     (question_id, opt["label"], opt["text"]),
                 )
         existing_contents.add(raw["content"])
-        # 未识别兜底条目不交 AI 复检，保留原图与占位题干等待人工补录
-        if issue != "unrecognized":
+        # 未识别兜底、纯解答页条目不交 AI 复检，保留原图与标记等待人工补录/配对
+        if issue not in ("unrecognized", "answer_only"):
             pending_items.append((question_id, raw))
         imported += 1
 

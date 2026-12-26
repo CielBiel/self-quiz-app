@@ -2992,8 +2992,11 @@ function renderReviewCard(it) {
   ).join("");
   const orig = it.original || {};
   const origOpts = (orig.options || []).map(o => `${escapeHtml(o.label)}. ${escapeHtml(o.text)}`).join("；");
+  const issueLabel = it.issue === "non_question" ? "疑似非题目"
+    : it.issue === "answer_only" ? "答案页·待人工配对"
+    : escapeHtml(it.issue);
   const issueHtml = it.issue
-    ? `<span class="review-issue">${it.issue === "non_question" ? "疑似非题目" : escapeHtml(it.issue)}</span>` : "";
+    ? `<span class="review-issue">${issueLabel}</span>` : "";
   return `
   <div class="review-card" data-id="${it.id}">
     <div class="review-head">

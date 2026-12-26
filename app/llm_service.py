@@ -186,56 +186,62 @@ def _chat(messages: list, temperature: float = 0.2, timeout: float | None = None
 # 题库复检
 # ---------------------------------------------------------------------------
 
-_REVIEW_SYSTEM = """你是一个题库校对助手。下面是从文档中规则解析出的一道题，可能存在题干与选项串行、选项未拆出、题型识别错误、答案标记串入题干等问题。
+_REVIEW_SYSTEM = """你是一个题库校对助手。下面是从文档/截图中规则解析出的一道题，可能存在题干与选项串行、选项未拆出、题型识别错误、答案标记串入题干、计算题被误判成选择题等问题。
 
 题型编码（type）取值与判定：
 - single 单选：题干后有 A/B/C/D 等选项，仅一个正确选项；
 - multi 多选：有选项，正确选项不少于两个；
 - judge 判断：题干为陈述句，答案为“对/错”（√/✓/T/是 视为对，×/✘/F/否 视为错）；
 - blank 填空：题干带下划线空位，答案为短语或词组；
-- calc 计算：要求代入公式计算，答案为计算过程与结果；
+- calc 计算：要求代入公式计算（如重大危险源判别、分级指标 R 计算），答案为计算过程与结果；
 - essay 简答/问答/论述：要求文字阐述要点，答案为成段参考要点。
 
 处理规则：
 1. 客观题（单选、多选、判断）：答案字母、判断对错一律以源文件为准，绝对不要改动 answer 字段，不要替题目判断对错。
 2. 判断题 answer 只保留“对/错”；源答案括号内的解释（如“×（硬度指…）”）剥离到 analysis 字段，不要留在 answer。
 3. 只做结构规整：把串在题干里的选项拆回 options；补全题型；清理题干中混入的选项文字、答案括号标记、勾选符号；选项标号按 A、B、C、D 顺序整理。
-4. 若题干明显是说明、前言、题记或非题目内容（没有可作答的问题），在 issue 字段标注 "non_question"。
-5. 题干、选项文字保留原意，不要自行补写知识点或改写答案。
-6. 只输出 JSON，不要解释。"""
+4. 计算题（calc）/问答题（essay）：题目条件与设问归入 content，解答过程、公式、代入数字、最终结果归入 answer（参考答案），options 必须为空；不要把解答过程误拆成 A/B/C 选项。
+5. 若整页只有答案/解答过程、没有待作答的设问（题干不含问号），issue 填 "answer_only"，content 留空或填解答要点。
+6. 若题干明显是说明、前言、题记或非题目内容（没有可作答的问题），在 issue 字段标注 "non_question"。
+7. 题干、选项文字保留原意，不要自行补写知识点或改写答案；手写潦草文字无法辨认时不要强行猜写，answer 可留空并对照原图。
+8. 只输出 JSON，不要解释。"""
 
 _REVIEW_USER_TMPL = """待校对题目（JSON）：
 {raw}
 
+OCR 整图原文（用于核对题型与拆分，可能含被切错到选项/题干里的解答行）：
+{raw_text}
+
 输出 JSON 字段：
 - type: 题型编码，取值 single / multi / judge / blank / calc / essay
-- content: 规整后的题干
-- options: 选项数组，每项 {{"label":"A","text":"..."}}；判断、填空、计算、问答可为空数组
-- answer: 原样保留源文件答案，不得修改；判断题只保留“对/错”，解释移入 analysis
+- content: 规整后的题干（计算题/问答的题目条件与设问；纯解答页可留空）
+- options: 选项数组，每项 {{"label":"A","text":"..."}}；判断、填空、计算、问答为空数组
+- answer: 客观题原样保留源文件答案；计算/问答/填空填解答过程或参考要点，不得编造
 - analysis: 解析/参考要点/判断题括号解释，可为空字符串
-- issue: 若为非题目填 "non_question"，否则空字符串
+- issue: 纯解答页填 "answer_only"，非题目填 "non_question"，否则空字符串
 """
 
 
 def review_question(raw: dict, timeout: float | None = None) -> dict:
     """
     复检单道题，返回规整后的 dict；AI 不可用/开关关闭/解析失败返回 None。
-    输入 raw: {type, content, options:[{label,text}], answer, analysis}
-    输出: 同结构，外加 issue 字段；answer 保持源文件不变。
+    输入 raw: {type, content, options:[{label,text}], answer, analysis, raw_text, issue}
+    输出: 同结构，外加 issue 字段；客观题答案保持源文件不变，主观题答案填提取的解答过程。
     timeout: 单题调用超时秒数，不传用配置值。
     """
     if not review_enabled():
         return None
     raw_dump = json.dumps(raw, ensure_ascii=False, indent=2)
+    raw_text = raw.get("raw_text", "") or ""
     messages = [
         {"role": "system", "content": _REVIEW_SYSTEM},
-        {"role": "user", "content": _REVIEW_USER_TMPL.format(raw=raw_dump)},
+        {"role": "user", "content": _REVIEW_USER_TMPL.format(raw=raw_dump, raw_text=raw_text)},
     ]
     content = _chat(messages, temperature=0.1, timeout=timeout)
     if content is None:
         return None
     parsed = _extract_json(content)
-    if not parsed or not parsed.get("content"):
+    if not parsed:
         return None
 
     options = []
@@ -246,13 +252,18 @@ def review_question(raw: dict, timeout: float | None = None) -> dict:
                 "text": str(opt["text"]).strip(),
             })
 
+    issue = str(parsed.get("issue", "") or "").strip()
+    # 纯解答页允许题干为空；其余题目题干为空视为解析失败，降级保留规则结果
+    if not parsed.get("content") and issue != "answer_only":
+        return None
+
     return {
         "type": str(parsed.get("type", raw.get("type", "essay"))).strip(),
         "content": str(parsed.get("content", "")).strip(),
         "options": options,
         "answer": str(parsed.get("answer", raw.get("answer", ""))).strip(),
         "analysis": str(parsed.get("analysis", raw.get("analysis", "")) or "").strip(),
-        "issue": str(parsed.get("issue", "") or "").strip(),
+        "issue": issue,
     }
 
 

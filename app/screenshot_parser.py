@@ -74,6 +74,11 @@ def _detect_buttons(image):
 
     按钮块位于图像下半部；块内底色饱和度高（彩色高亮）判为选中，灰色为未选。
     检测不到按钮时返回空列表。
+
+    过滤规则（避免把题干卡片边框、手写笔画、正文文字误判成按钮）：
+    - 贴左右边缘的细长竖条是卡片边框，不是按钮；
+    - 块宽过窄（手写笔画/文字聚类）不是按钮；
+    - 块内非白像素行跨度需接近块宽（近方形圆形按钮），细长竖条/散点笔画剔除。
     """
     import numpy as np
     arr = np.asarray(image.convert("RGB"))
@@ -84,8 +89,8 @@ def _detect_buttons(image):
     g = band[:, :, 1].astype(int)
     b = band[:, :, 2].astype(int)
     # 非白背景像素（按钮灰描边 / 灰填充 / 彩色填充都算）
-    nonwhite = ((r < 235) | (g < 235) | (b < 235)).sum(axis=0)
-    cols = np.where(nonwhite > 5)[0]
+    nonwhite = ((r < 235) | (g < 235) | (b < 235))
+    cols = np.where(nonwhite.sum(axis=0) > 5)[0]
     if len(cols) == 0:
         return []
 
@@ -103,22 +108,33 @@ def _detect_buttons(image):
     buttons = []
     for grp in groups:
         x0, x1 = grp[0], grp[-1]
-        seg = band[:, x0:x1 + 1]
-        rr = seg[:, :, 0].astype(int)
-        gg = seg[:, :, 1].astype(int)
-        bb = seg[:, :, 2].astype(int)
-        seg_max = np.maximum(np.maximum(rr, gg), bb)
-        seg_min = np.minimum(np.minimum(rr, gg), bb)
+        wb = x1 - x0
+        # 贴边缘细长竖条：卡片边框，不是按钮
+        if (x0 < 0.05 * w or x1 > 0.95 * w) and wb < 0.08 * w:
+            continue
+        # 过窄块：手写笔画 / 正文文字聚类，不是按钮
+        if wb < 0.05 * w:
+            continue
+        seg = nonwhite[:, x0:x1 + 1]
+        # 块内非白像素的行跨度，需接近块宽（近方形圆形按钮）
+        row_span = int((seg.sum(axis=1) > 0).sum())
+        if row_span < 0.55 * wb:
+            continue
+        seg_r = band[:, x0:x1 + 1, 0].astype(int)
+        seg_g = band[:, x0:x1 + 1, 1].astype(int)
+        seg_b = band[:, x0:x1 + 1, 2].astype(int)
+        seg_max = np.maximum(np.maximum(seg_r, seg_g), seg_b)
+        seg_min = np.minimum(np.minimum(seg_r, seg_g), seg_b)
         seg_sat = seg_max - seg_min
         color_mask = seg_sat > 25
         color_ratio = float(color_mask.mean())
         # 灰色按钮几乎无彩色像素；彩色高亮按钮（绿/蓝/橙/黄）填充占比明显更高
         highlighted = color_ratio > 0.12
         if highlighted:
-            cr, cg, cb = rr[color_mask], gg[color_mask], bb[color_mask]
+            cr, cg, cb = seg_r[color_mask], seg_g[color_mask], seg_b[color_mask]
             rgb = (round(cr.mean()), round(cg.mean()), round(cb.mean()))
         else:
-            rgb = (round(rr.mean()), round(gg.mean()), round(bb.mean()))
+            rgb = (round(seg_r.mean()), round(seg_g.mean()), round(seg_b.mean()))
         buttons.append({"cx": (x0 + x1) / 2, "highlighted": highlighted, "rgb": rgb})
     buttons.sort(key=lambda x: x["cx"])
     return buttons
@@ -146,10 +162,24 @@ def _judge_options(option_texts: list[str]) -> bool:
     return all(t in _JUDGE_TEXTS for t in norm) and any(t in ("正确", "对", "√", "是") for t in norm)
 
 
+# 纯解答页特征：整页都是“答案/计算过程”，没有待作答的设问
+RE_ANSWER_MARK = re.compile(r"^\s*(?:\d+[.．、]\s*)?答\s*[：:]")
+RE_ANSWER_HINT = re.compile(r"(分级指标|Σ\s*\(qi|q_i/Q_i|临界量|重大危险源级别为|R\s*=|≥\s*1|≥1)")
+
+
+def _is_answer_only(text: str) -> bool:
+    """整段是解答页：无设问问号，且以答案标记或解答过程为主。"""
+    if re.search(r"[？?]", text):
+        return False
+    if RE_ANSWER_MARK.search(text) or RE_ANSWER_HINT.search(text):
+        return True
+    return False
+
+
 def _parse_block(block: list[dict], buttons: list[dict]) -> dict | None:
     """解析一个题块（标签行 + 题干/选项行）。"""
     tag_type = "unknown"
-    stem_lines: list[str] = []
+    stem_lines: list[dict] = []
     option_lines: list[dict] = []
 
     for box in block:
@@ -161,7 +191,7 @@ def _parse_block(block: list[dict], buttons: list[dict]) -> dict | None:
             continue
         stem_lines.append(box)
 
-    # 选项行数优先取底部按钮个数；按钮缺失时按启发式兜底
+    # 选项行数优先取底部按钮个数；按钮缺失时整段留作题干，不硬切选项
     n_options = len(buttons) if buttons else 0
 
     # 末 N 个文字行作为选项，其余为题干
@@ -180,12 +210,20 @@ def _parse_block(block: list[dict], buttons: list[dict]) -> dict | None:
 
     stem_text = " ".join(b["text"] for b in stem_boxes)
     content = _clean_stem(stem_text)
+    # 整图 OCR 文本（含被切到选项里的行），原样交给 AI 复核重判题型/拆分
+    raw_text = " ".join(b["text"] for b in stem_lines)
 
     option_texts = [o["text"] for o in options]
     if _judge_options(option_texts):
         qtype = "judge"
+    elif tag_type != "unknown":
+        qtype = tag_type
+    elif options:
+        # 有按钮且切出了选项：兜底按单选，最终交 AI 复核纠正
+        qtype = "single"
     else:
-        qtype = tag_type if tag_type != "unknown" else "single"
+        # 无标签、无选项：计算题/问答/解答页，题型交 AI 复核，不默认成单选
+        qtype = "unknown"
 
     # 答案：底部高亮按钮序号 → 选项字母
     answer = ""
@@ -202,8 +240,8 @@ def _parse_block(block: list[dict], buttons: list[dict]) -> dict | None:
 
     if not content:
         return None
-    if qtype in ("single", "multi") and not options:
-        return None
+
+    issue = "answer_only" if _is_answer_only(content) else ""
 
     return {
         "type": qtype,
@@ -211,6 +249,8 @@ def _parse_block(block: list[dict], buttons: list[dict]) -> dict | None:
         "options": options,
         "answer": answer,
         "analysis": "",
+        "raw_text": raw_text,
+        "issue": issue,
     }
 
 
