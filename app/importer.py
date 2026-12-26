@@ -74,9 +74,15 @@ def _parse_source(file_path: str):
         from . import pdf_parser
         return pdf_parser.parse_pdf(file_path)
     if suffix in (".jpg", ".jpeg", ".png", ".webp"):
+        from . import screenshot_parser
+        items, warns = screenshot_parser.parse_screenshot(file_path)
+        if items:
+            return items, warns
+        # 截图层拆不出有效题（纸质 / 纯文档截图等）：回退通用规则解析
         from . import ocr_service
         lines = ocr_service.recognize_image(file_path)
-        return parser.parse_paragraphs(lines)
+        items2, warns2 = parser.parse_paragraphs(lines)
+        return items2, warns + warns2
     raise ValueError(f"暂不支持的文件类型：{suffix}")
 
 
