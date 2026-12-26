@@ -66,7 +66,18 @@ def _parse_source(file_path: str):
         return parser.parse_paragraphs(paragraphs)
     if suffix == ".xlsx":
         return excel_parser.parse_workbook(file_path)
-    raise ValueError("仅支持 .docx / .xlsx 文件")
+    if suffix == ".txt":
+        text = Path(file_path).read_text(encoding="utf-8", errors="ignore")
+        lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+        return parser.parse_paragraphs(lines)
+    if suffix == ".pdf":
+        from . import pdf_parser
+        return pdf_parser.parse_pdf(file_path)
+    if suffix in (".jpg", ".jpeg", ".png", ".webp"):
+        from . import ocr_service
+        lines = ocr_service.recognize_image(file_path)
+        return parser.parse_paragraphs(lines)
+    raise ValueError(f"暂不支持的文件类型：{suffix}")
 
 
 def _review_one(raw: dict) -> dict:
@@ -162,65 +173,95 @@ def review_background(items: list) -> None:
     thread.start()
 
 
-def import_file(file_path: str, owner_id: int, deck_name: str | None = None, source_name: str | None = None) -> dict:
-    """
-    解析文档并规则入库（新题先进入待确认状态），AI 复检异步在后台进行。
-    :param file_path: 本地临时文件路径（.docx / .xlsx）
-    :param owner_id: 归属账号 id
-    :param deck_name: 题库名称，为空则用文件名
-    :param source_name: 原始上传文件名；为空则取临时文件名
-    :return: 导入结果统计与警告
-    """
-    items, warnings = _parse_source(file_path)
+def _resolve_deck(conn, owner_id: int, deck_name: str | None, fallback_source: str):
+    """确定本次导入归属的题库，返回 (deck_id, name, source)。
 
-    # 来源文件名（去掉目录），用于判断是否为同一套题库的重复上传
-    source = source_name or Path(file_path).name
-    conn = database.get_conn()
-
-    # 同一账号内同名文档已存在 → 在原题库内补缺；否则新建题库
-    existing = conn.execute(
-        "SELECT * FROM decks WHERE source = ? AND owner_id = ?", (source, owner_id)
-    ).fetchone()
-    if existing:
-        deck_id = existing["id"]
-        name = existing["name"]
-        # 若旧题库此前被删进回收站（deleted_at 非空），重新上传时先恢复，
-        # 否则新题会挂在已删除题库下，前端“我的题库”列表过滤后看不到。
-        if existing["deleted_at"]:
-            conn.execute(
-                """
-                UPDATE decks SET deleted_at = NULL,
-                      updated_at = datetime('now','localtime')
-                WHERE id = ?
-                """,
-                (deck_id,),
-            )
-    else:
-        name = deck_name or source.rsplit(".", 1)[0]
+    - 填了题库名：主人名下同名未删题库复用补缺，否则新建；
+    - 未填名：按来源文件名补缺（沿用原逻辑），回收站题库先恢复。
+    """
+    if deck_name:
+        row = conn.execute(
+            "SELECT * FROM decks WHERE owner_id=? AND name=? AND deleted_at IS NULL",
+            (owner_id, deck_name),
+        ).fetchone()
+        if row:
+            return row["id"], row["name"], row["source"]
         cur = conn.execute(
             "INSERT INTO decks(owner_id, name, source) VALUES(?, ?, ?)",
-            (owner_id, name, source),
+            (owner_id, deck_name, fallback_source),
         )
-        deck_id = cur.lastrowid
+        return cur.lastrowid, deck_name, fallback_source
 
-    # 题库内已有题干集合（含待确认题），用于跨次去重。
-    # 软删（回收站/被清掉）的旧题不参与去重，否则重传同源文件时新题会被误判为重复而跳过。
+    row = conn.execute(
+        "SELECT * FROM decks WHERE source=? AND owner_id=?", (fallback_source, owner_id)
+    ).fetchone()
+    if row:
+        if row["deleted_at"]:
+            conn.execute(
+                "UPDATE decks SET deleted_at=NULL, updated_at=datetime('now','localtime') WHERE id=?",
+                (row["id"],),
+            )
+        return row["id"], row["name"], row["source"]
+    name = fallback_source.rsplit(".", 1)[0]
+    cur = conn.execute(
+        "INSERT INTO decks(owner_id, name, source) VALUES(?, ?, ?)",
+        (owner_id, name, fallback_source),
+    )
+    return cur.lastrowid, name, fallback_source
+
+
+def import_files(files: list[dict], owner_id: int, deck_name: str | None = None) -> dict:
+    """
+    多文件合并导入：一批文件解析后归入同一个题库，新题先进入待确认状态。
+    :param files: [{path, source, image_rel}]，image_rel 为该文件对应原图可访问路径（可空）
+    :param owner_id: 归属账号 id
+    :param deck_name: 题库名称，为空则按来源文件名
+    :return: 导入结果统计与警告
+    """
+    grouped: list[tuple[dict, str | None]] = []
+    warnings: list[str] = []
+    total_parsed = 0
+
+    for f in files:
+        try:
+            items, warns = _parse_source(f["path"])
+        except Exception as exc:  # 单个文件失败不阻断其他文件
+            logger.warning("解析失败 %s：%s", f["source"], exc)
+            warnings.append(f"{f['source']} 解析失败：{exc}")
+            continue
+        warnings.extend(warns)
+        total_parsed += len(items)
+        image_rel = f.get("image_rel")
+        for it in items:
+            grouped.append((it, image_rel))
+
+    fallback_source = files[0]["source"] if files else "题库"
+    if not grouped:
+        return {
+            "deck_id": None, "name": "", "source": fallback_source,
+            "parsed": total_parsed, "imported": 0, "queued": 0,
+            "ai_reviewed": 0, "skipped_duplicate": 0, "existing": 0, "warnings": warnings,
+        }
+
+    conn = database.get_conn()
+    deck_id, name, source = _resolve_deck(conn, owner_id, deck_name, fallback_source)
+
+    # 题库内已有题干集合（含待确认题），用于跨次去重；软删旧题不参与
     existing_contents = {
         r["content"] for r in conn.execute(
-            "SELECT content FROM questions WHERE deck_id = ? AND deleted_at IS NULL", (deck_id,)
+            "SELECT content FROM questions WHERE deck_id=? AND deleted_at IS NULL", (deck_id,)
         )
     }
     order_row = conn.execute(
-        "SELECT COALESCE(MAX(order_no), 0) AS max_no FROM questions WHERE deck_id = ?",
-        (deck_id,),
+        "SELECT COALESCE(MAX(order_no), 0) AS max_no FROM questions WHERE deck_id=?", (deck_id,)
     ).fetchone()
     order_no = order_row["max_no"]
 
     imported = 0
     skipped = 0
-    pending_items: list = []   # 待后台复检的 [(qid, raw), ...]
+    pending_items: list = []
 
-    for it in items:
+    for it, image_rel in grouped:
         raw = {
             "type": it["type"],
             "content": it["content"],
@@ -228,35 +269,31 @@ def import_file(file_path: str, owner_id: int, deck_name: str | None = None, sou
             "answer": it["answer"],
             "analysis": it.get("analysis", "") or "",
         }
-        # 规则解析空题干直接跳过
         if not raw["content"]:
             skipped += 1
             continue
-        # 题干重复（含本次已入库、待确认）跳过
         if raw["content"] in existing_contents:
             skipped += 1
             continue
 
         order_no += 1
-        # 原题快照（规则解析结果），供待确认页对照
         orig_options = json.dumps(raw["options"], ensure_ascii=False)
         cur_q = conn.execute(
             """
             INSERT INTO questions (
                 deck_id, type, content, answer, analysis, order_no,
-                status, ai_fixed, issue,
+                status, ai_fixed, issue, image_path,
                 orig_type, orig_content, orig_options, orig_answer, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, datetime('now','localtime'))
+            ) VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, datetime('now','localtime'))
             """,
             (
                 deck_id, raw["type"], raw["content"], raw["answer"], raw["analysis"],
-                order_no, 0, "",
+                order_no, 0, "", image_rel,
                 raw["type"], raw["content"], orig_options, raw["answer"],
             ),
         )
         question_id = cur_q.lastrowid
 
-        # 判断题不写字母选项表（前端用对错按钮作答），双保险过滤残留
         if raw["type"] != "judge":
             for opt in raw["options"]:
                 conn.execute(
@@ -267,22 +304,19 @@ def import_file(file_path: str, owner_id: int, deck_name: str | None = None, sou
         pending_items.append((question_id, raw))
         imported += 1
 
-    # 刷新题库更新时间
     conn.execute(
-        "UPDATE decks SET updated_at = datetime('now','localtime') WHERE id = ?",
-        (deck_id,),
+        "UPDATE decks SET updated_at=datetime('now','localtime') WHERE id=?", (deck_id,)
     )
     conn.commit()
     conn.close()
 
-    # 入库完成后再把新题交给后台复检，避免阻塞本次导入请求
     review_background(pending_items)
 
     return {
         "deck_id": deck_id,
         "name": name,
         "source": source,
-        "parsed": len(items),
+        "parsed": total_parsed,
         "imported": imported,
         "queued": len(pending_items),
         "ai_reviewed": 0,
@@ -290,6 +324,16 @@ def import_file(file_path: str, owner_id: int, deck_name: str | None = None, sou
         "existing": len(existing_contents),
         "warnings": warnings,
     }
+
+
+def import_file(file_path: str, owner_id: int, deck_name: str | None = None,
+                source_name: str | None = None) -> dict:
+    """兼容旧调用：导入单个文档。"""
+    source = source_name or Path(file_path).name
+    return import_files(
+        [{"path": file_path, "source": source, "image_rel": None}],
+        owner_id, deck_name=deck_name,
+    )
 
 
 def import_docx(file_path: str, owner_id: int, deck_name: str | None = None) -> dict:

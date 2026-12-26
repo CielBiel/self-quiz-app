@@ -134,6 +134,7 @@
   .review-issue{background:#fee2e2;color:#dc2626;border-radius:8px;padding:2px 8px;font-size:12px;}
   .review-block{margin-top:10px;}
   .review-block h5{font-size:13px;color:var(--sub);margin:0 0 6px;font-weight:600;}
+  .review-img{max-width:100%;border-radius:10px;margin-top:6px;}
   .review-orig{background:#f5f6f8;border-radius:10px;padding:10px 12px;margin-top:10px;font-size:13px;color:var(--sub);}
   .review-opts{display:flex;flex-direction:column;gap:6px;}
   .review-opts .ro{display:flex;gap:8px;}
@@ -364,6 +365,12 @@
   .type-chip.off{opacity:.4;}
   .type-chip.off .ti{background:var(--soft);}
   .upload-drop{border:1.5px dashed var(--line);border-radius:var(--radius);padding:24px 16px;text-align:center;}
+  .import-file-list{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-top:12px;}
+  .import-file-list:empty{display:none;}
+  .imp-item{display:flex;flex-direction:column;align-items:center;gap:4px;font-size:11px;color:var(--sub);}
+  .imp-item img{width:100%;height:64px;object-fit:cover;border-radius:10px;background:var(--soft);}
+  .imp-item .imp-icon{width:100%;height:64px;border-radius:10px;background:var(--soft);display:flex;align-items:center;justify-content:center;font-size:22px;}
+  .imp-item .imp-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
   .result-box{margin-top:14px;}
   .result-line{font-size:14px;padding:6px 0;}
   .warn-list .w{font-size:13px;color:#b45309;background:#fef3c7;border-radius:8px;padding:8px 10px;margin-bottom:6px;}
@@ -1054,13 +1061,18 @@
         <div class="type-grid">
           <div class="type-chip"><div class="ti">📄</div>Word</div>
           <div class="type-chip"><div class="ti">📊</div>Excel</div>
-          <div class="type-chip off"><div class="ti">PDF</div>暂不支持</div>
-          <div class="type-chip off"><div class="ti">📝</div>TXT</div>
-          <div class="type-chip off"><div class="ti">🖼️</div>图片</div>
+          <div class="type-chip"><div class="ti">📕</div>PDF</div>
+          <div class="type-chip"><div class="ti">📝</div>TXT</div>
+          <div class="type-chip"><div class="ti">🖼️</div>图片</div>
+        </div>
+        <div class="field">
+          <label>题库名称（可留空，默认按文件名自动命名）</label>
+          <input type="text" id="import-deck-name" maxlength="30" placeholder="例如：工业分析技术">
         </div>
         <div class="upload-drop">
-          <input type="file" id="import-file" accept=".docx,.xlsx" style="display:none" onchange="onImportFilePick()">
+          <input type="file" id="import-file" multiple accept=".docx,.xlsx,.txt,.pdf,.jpg,.jpeg,.png,.webp" style="display:none" onchange="onImportFilePick()">
           <div id="import-file-name" class="muted">未选择文件</div>
+          <div id="import-file-list" class="import-file-list"></div>
           <div style="margin-top:14px;display:flex;flex-direction:column;gap:10px;">
             <button class="btn primary" onclick="doImport()">开始导入</button>
             <button class="btn ghost" onclick="triggerImportPick()">重新选择文件</button>
@@ -2911,6 +2923,7 @@ function renderReviewCard(it) {
       <h5>建议题干</h5>
       <div>${escapeHtml(it.content)}</div>
     </div>
+    ${it.image_path ? `<div class="review-block"><h5>原图</h5><img class="review-img" src="${it.image_path}" alt="导入原图"></div>` : ""}
     ${optsHtml ? `<div class="review-block"><h5>建议选项</h5><div class="review-opts">${optsHtml}</div></div>` : ""}
     ${it.answer ? `<div class="review-block"><h5>参考答案</h5><div>${escapeHtml(it.answer)}</div></div>` : ""}
     ${it.analysis ? `<div class="review-block"><h5>解析</h5><div>${escapeHtml(it.analysis)}</div></div>` : ""}
@@ -4015,9 +4028,14 @@ async function rejectProfileRequest(id) {
 }
 
 /* ================= 上传题库 ================= */
+let importFiles = [];
+const IMPORT_IMG_EXT = ["jpg", "jpeg", "png", "webp"];
+
 function goImport() {
+  importFiles = [];
   document.getElementById("import-file").value = "";
-  document.getElementById("import-file-name").textContent = "未选择文件";
+  document.getElementById("import-deck-name").value = "";
+  renderImportFiles();
   const box = document.getElementById("import-result");
   box.style.display = "none";
   box.innerHTML = "";
@@ -4026,9 +4044,44 @@ function goImport() {
 
 function triggerImportPick() { document.getElementById("import-file").click(); }
 
+function _importExt(name) { return (name.split(".").pop() || "").toLowerCase(); }
+
 function onImportFilePick() {
-  const f = document.getElementById("import-file").files[0];
-  document.getElementById("import-file-name").textContent = f ? f.name : "未选择文件";
+  const input = document.getElementById("import-file");
+  const picked = Array.from(input.files || []);
+  for (const f of picked) {
+    if (!importFiles.some(x => x.name === f.name && x.size === f.size)) importFiles.push(f);
+  }
+  input.value = "";  // 清空以便重复选择同一文件也能触发 onchange
+  renderImportFiles();
+}
+
+function renderImportFiles() {
+  const list = document.getElementById("import-file-list");
+  const nameEl = document.getElementById("import-file-name");
+  list.innerHTML = "";
+  if (!importFiles.length) { nameEl.textContent = "未选择文件"; return; }
+  nameEl.textContent = `已选 ${importFiles.length} 个文件`;
+  for (const f of importFiles) {
+    const ext = _importExt(f.name);
+    const item = document.createElement("div");
+    item.className = "imp-item";
+    if (IMPORT_IMG_EXT.includes(ext)) {
+      const img = document.createElement("img");
+      img.src = URL.createObjectURL(f);
+      item.appendChild(img);
+    } else {
+      const icon = document.createElement("div");
+      icon.className = "imp-icon";
+      icon.textContent = ext === "pdf" ? "📕" : ext === "txt" ? "📝" : ext === "xlsx" ? "📊" : "📄";
+      item.appendChild(icon);
+    }
+    const nm = document.createElement("div");
+    nm.className = "imp-name";
+    nm.textContent = f.name;
+    item.appendChild(nm);
+    list.appendChild(item);
+  }
 }
 
 /* 下载 Excel 模板（接口需鉴权，带 token 取 blob 再保存） */
@@ -4048,26 +4101,44 @@ async function downloadTemplate() {
   } catch (e) { alert("下载失败：" + e.message); }
 }
 
-/* 上传文件并导入；同名文档只补新增题，旧记录保留 */
+/* 多文件合并导入；图片/PDF 本地识别较慢，单独放宽超时到 180 秒 */
 async function doImport() {
-  const fileInput = document.getElementById("import-file");
-  if (!fileInput.files.length) { alert("请先选择 Word / Excel 文件"); return; }
-  const fd = new FormData();
-  fd.append("file", fileInput.files[0]);
+  if (!importFiles.length) { alert("请先选择要导入的文件"); return; }
+  if (importFiles.length > 50) { alert("一次最多导入 50 个文件，请分批导入"); return; }
   const box = document.getElementById("import-result");
+  const fd = new FormData();
+  for (const f of importFiles) fd.append("files", f);
+  const deckName = document.getElementById("import-deck-name").value.trim();
+  if (deckName) fd.append("deck_name", deckName);
+
   box.style.display = "block";
-  box.innerHTML = `<div class="result-line">正在导入…</div>`;
+  box.innerHTML = `<div class="result-line">正在导入，图片 / PDF 识别较慢，请稍候…</div>`;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 180000);
   try {
-    const r = await api("/api/import", { method: "POST", body: fd });
+    const resp = await fetch("/api/import/files", {
+      method: "POST",
+      headers: { "Authorization": "Bearer " + state.token },
+      body: fd,
+      signal: ctrl.signal,
+    });
+    clearTimeout(timer);
+    if (!resp.ok) {
+      let msg = "导入失败";
+      try { const eb = await resp.json(); msg = typeof eb.detail === "string" ? eb.detail : msg; } catch (_) {}
+      throw new Error(msg);
+    }
+    const r = await resp.json();
     const warns = (r.warnings || []).map(w => `<div class="w">${escapeHtml(w)}</div>`).join("");
     box.innerHTML = `
-      <div class="result-line">✅ 已导入题库《${escapeHtml(r.name)}》</div>
+      <div class="result-line">✅ 已导入题库《${escapeHtml(r.name || "未命名")}》</div>
       <div class="result-line">解析 ${r.parsed} 题 · 待确认 ${r.imported} 题 · 跳过重复 ${r.skipped_duplicate} 题${r.existing ? ` · 题库原有 ${r.existing} 题` : ""}</div>
-      <div class="result-line" style="font-size:12px;color:var(--sub);">新题已进入「待确认」队列，AI 正在后台复检规整，稍后到待确认页刷新即可看到结果；人工确认后才会出现在练习中。</div>
+      <div class="result-line" style="font-size:12px;color:var(--sub);">新题已进入「待确认」队列，后台正在复检规整，稍后到待确认页刷新即可看到结果；人工确认后才会出现在练习中。</div>
       ${warns ? `<div class="warn-list">${warns}</div>` : ""}`;
     await goHome();
   } catch (e) {
-    box.innerHTML = `<div class="w">${escapeHtml(e.message)}</div>`;
+    clearTimeout(timer);
+    box.innerHTML = `<div class="w">${escapeHtml(e.name === "AbortError" ? "导入超时，请稍后到待确认页查看结果" : e.message)}</div>`;
   }
 }
 

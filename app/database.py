@@ -81,6 +81,7 @@ def init_db() -> None:
             orig_answer TEXT,                       -- 待确认原答案快照
             issue       TEXT,                        -- AI 标注的问题（如 non_question），可空
             updated_at TEXT,                         -- 题目内容最近变更时间，供 APP 缓存增量比对
+            image_path  TEXT,                        -- 导入原图/截图相对路径（仅待确认核对用），可空
             created_at TEXT DEFAULT (datetime('now','localtime'))
         )
         """
@@ -304,6 +305,8 @@ def init_db() -> None:
         cur.execute(
             "UPDATE questions SET updated_at = COALESCE(created_at, datetime('now','localtime')) WHERE updated_at IS NULL"
         )
+    if "image_path" not in q_cols:
+        cur.execute("ALTER TABLE questions ADD COLUMN image_path TEXT")
 
     # ---- 旧库兼容迁移：老库 settings 表没有 owner_id 列时，重建为按账号结构并迁移旧值 ----
     setting_cols = {row["name"] for row in cur.execute("PRAGMA table_info(settings)").fetchall()}

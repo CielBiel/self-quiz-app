@@ -7,3 +7,8 @@ python-multipart
 # 题库 Word / Excel 导入解析
 python-docx
 openpyxl
+
+# PDF / 图片导入：PDF 文本抽取与渲染、本地 OCR 识别
+pymupdf
+Pillow
+rapidocr-onnxruntime

@@ -11,9 +11,10 @@ import json
 import socket
 import tempfile
 import logging
+import time
 from pathlib import Path
 
-from fastapi import FastAPI, Depends, HTTPException, UploadFile, File
+from fastapi import FastAPI, Depends, HTTPException, UploadFile, File, Form
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -355,6 +356,7 @@ def _load_pending(q) -> dict:
         "analysis": q["analysis"],
         "issue": q["issue"],
         "ai_fixed": q["ai_fixed"],
+        "image_path": q["image_path"] if "image_path" in q.keys() else None,
         "options": options,
         "original": {
             "type": q["orig_type"],
@@ -1988,9 +1990,66 @@ def reset_user_password(uid: int, body: ResetPwdBody, admin: dict = Depends(requ
 
 
 # ---------- 上传导入 ----------
+IMPORT_SUFFIX = {".docx", ".xlsx", ".txt", ".pdf", ".jpg", ".jpeg", ".png", ".webp"}
+IMPORT_IMAGE_SUFFIX = {".jpg", ".jpeg", ".png", ".webp"}
+IMPORT_MAX_FILES = 50
+IMPORT_IMAGE_MAX_BYTES = 10 * 1024 * 1024
+IMPORT_DOC_MAX_BYTES = 20 * 1024 * 1024
+
+
+@app.post("/api/import/files", dependencies=[Depends(auth.require_auth)])
+async def upload_import_files(
+    files: list[UploadFile] = File(...),
+    deck_name: str = Form(""),
+    current: dict = Depends(auth.require_auth),
+):
+    """多文件合并导入：Word/Excel/TXT/PDF/图片归入同一题库，新题先进入待确认。"""
+    if not files:
+        raise HTTPException(status_code=400, detail="请先选择要导入的文件")
+    if len(files) > IMPORT_MAX_FILES:
+        raise HTTPException(status_code=400, detail=f"一次最多导入 {IMPORT_MAX_FILES} 个文件，请分批导入")
+
+    batch = time.strftime("%Y%m%d%H%M%S") + "_" + os.urandom(3).hex()
+    img_dir = UPLOAD_DIR / "imports" / batch
+    saved: list[dict] = []
+    tmp_paths: list[str] = []
+    try:
+        for f in files:
+            suffix = Path(f.filename or "").suffix.lower()
+            if suffix not in IMPORT_SUFFIX:
+                raise HTTPException(status_code=400, detail=f"暂不支持的文件类型：{suffix}")
+            data = await f.read()
+            limit = IMPORT_IMAGE_MAX_BYTES if suffix in IMPORT_IMAGE_SUFFIX else IMPORT_DOC_MAX_BYTES
+            if len(data) > limit:
+                raise HTTPException(status_code=400, detail=f"文件 {f.filename} 超过大小上限")
+
+            if suffix in IMPORT_IMAGE_SUFFIX:
+                img_dir.mkdir(parents=True, exist_ok=True)
+                safe = re.sub(r"[^\w.\-一-龥]", "_", Path(f.filename).name)
+                dest = img_dir / safe
+                dest.write_bytes(data)
+                image_rel = f"/uploads/imports/{batch}/{safe}"
+                saved.append({"path": str(dest), "source": f.filename, "image_rel": image_rel})
+            else:
+                with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
+                    tmp.write(data)
+                    tmp_path = tmp.name
+                tmp_paths.append(tmp_path)
+                saved.append({"path": tmp_path, "source": f.filename, "image_rel": None})
+
+        result = importer.import_files(saved, current["id"], deck_name=deck_name.strip() or None)
+        return result
+    finally:
+        for p in tmp_paths:
+            try:
+                os.unlink(p)
+            except OSError:
+                pass
+
+
 @app.post("/api/import", dependencies=[Depends(auth.require_auth)])
 def upload_import(file: UploadFile = File(...), current: dict = Depends(auth.require_auth)):
-    """上传 Word/Excel 题库并规则入库（同名文档只补新增题），归属当前账号；AI 复检后台异步进行。"""
+    """兼容旧版：单文件上传 Word/Excel 题库并规则入库。"""
     suffix = Path(file.filename or "quiz.xlsx").suffix.lower()
     if suffix not in (".docx", ".xlsx"):
         raise HTTPException(status_code=400, detail="仅支持 Word(.docx) 与 Excel(.xlsx) 文件")
@@ -2001,6 +2060,11 @@ def upload_import(file: UploadFile = File(...), current: dict = Depends(auth.req
         result = importer.import_file(tmp_path, current["id"], source_name=file.filename)
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"导入失败：{e}")
+    finally:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
     return result
 
 
