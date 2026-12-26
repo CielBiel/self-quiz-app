@@ -120,6 +120,10 @@ def _detect_buttons(image):
         row_span = int((seg.sum(axis=1) > 0).sum())
         if row_span < 0.55 * wb:
             continue
+        # 块内非白像素密度：真按钮（圆描边/填充）较满，手写文字/公式笔画稀疏
+        dens = float(seg.sum() / (band.shape[0] * wb))
+        if dens < 0.09:
+            continue
         seg_r = band[:, x0:x1 + 1, 0].astype(int)
         seg_g = band[:, x0:x1 + 1, 1].astype(int)
         seg_b = band[:, x0:x1 + 1, 2].astype(int)
