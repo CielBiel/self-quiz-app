@@ -109,7 +109,7 @@ self-quiz-app/
 
 ## 导入题库
 
-- 网页端：登录后调用上传接口 `POST /api/import/files`（多文件合并导入，支持 .docx / .xlsx / .txt / .pdf / 图片 .jpg .jpeg .png .webp，可附题库名）；旧版单文件接口 `POST /api/import` 保留兼容。
+- 网页端：登录后调用上传接口 `POST /api/import/files`（多文件合并导入，支持 .docx / .xlsx / .txt / .pdf / 图片 .jpg .jpeg .png .webp）；不传题库归属时按题库名/文件名新建题库，传 `deck_id` 时把新题追加进该已有题库（校验本人未删题库）；旧版单文件接口 `POST /api/import` 保留兼容。
 - 图片 / 扫描件 PDF 由本地 RapidOCR 识别成文字后再走规则解析；识别结果先进待确认队列，人工核对采纳后才进入练习。
 - 答题截图（雨课堂等同类答题页）走截图专用解析层：按 OCR 文字坐标区分题型标签 / 题干 / 选项，选项按垂直顺序分配 A/B/C/D；底部彩色高亮按钮（绿 / 蓝 / 橙 / 黄）识别为选中答案；状态栏时间、App 标题、“已完成”横幅、页码等干扰行自动忽略；选项为「正确 / 错误」自动归为判断题；截图层拆不出有效题目时回退到通用规则解析。
 - 命令行：运行 `python import_sample.py` 导入指定 Word 文件。
@@ -152,7 +152,7 @@ self-quiz-app/
 | GET | `/api/settings` | 读取设置项（敏感键不下发） |
 | PUT | `/api/settings` | 保存设置项 |
 | POST | `/api/import` | 上传单文件 Word/Excel 题库并解析入库（兼容旧版） |
-| POST | `/api/import/files` | 多文件合并导入：Word/Excel/TXT/PDF/图片，归入同一题库 |
+| POST | `/api/import/files` | 多文件合并导入：Word/Excel/TXT/PDF/图片；传 `deck_name` 新建题库，传 `deck_id` 追加到已有题库 |
 
 ## 数据同步说明
 
