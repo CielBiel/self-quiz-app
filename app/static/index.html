@@ -377,12 +377,13 @@
   .type-chip.off{opacity:.4;}
   .type-chip.off .ti{background:var(--soft);}
   .upload-drop{border:1.5px dashed var(--line);border-radius:var(--radius);padding:24px 16px;text-align:center;}
-  .import-file-list{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-top:12px;}
+  .import-file-list{display:flex;flex-direction:column;gap:10px;margin-top:12px;}
   .import-file-list:empty{display:none;}
-  .imp-item{display:flex;flex-direction:column;align-items:center;gap:4px;font-size:11px;color:var(--sub);}
-  .imp-item img{width:100%;height:64px;object-fit:cover;border-radius:10px;background:var(--soft);}
-  .imp-item .imp-icon{width:100%;height:64px;border-radius:10px;background:var(--soft);display:flex;align-items:center;justify-content:center;font-size:22px;}
-  .imp-item .imp-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .imp-item{display:flex;align-items:center;gap:10px;font-size:12px;color:var(--sub);background:var(--bg);border-radius:10px;padding:8px;}
+  .imp-item img{width:48px;height:48px;object-fit:cover;border-radius:8px;background:var(--soft);flex-shrink:0;}
+  .imp-item .imp-icon{width:48px;height:48px;border-radius:8px;background:var(--soft);display:flex;align-items:center;justify-content:center;font-size:22px;flex-shrink:0;}
+  .imp-item .imp-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .imp-item .imp-remove{flex-shrink:0;border:none;background:transparent;color:var(--sub);font-size:16px;cursor:pointer;padding:4px 6px;line-height:1;}
   .result-box{margin-top:14px;}
   .result-line{font-size:14px;padding:6px 0;}
   .warn-list .w{font-size:13px;color:#b45309;background:#fef3c7;border-radius:8px;padding:8px 10px;margin-bottom:6px;}
@@ -4162,13 +4163,14 @@ function renderImportFiles() {
   list.innerHTML = "";
   if (!importFiles.length) { nameEl.textContent = "未选择文件"; return; }
   nameEl.textContent = `已选 ${importFiles.length} 个文件`;
-  for (const f of importFiles) {
+  importFiles.forEach((f, i) => {
     const ext = _importExt(f.name);
     const item = document.createElement("div");
     item.className = "imp-item";
     if (IMPORT_IMG_EXT.includes(ext)) {
       const img = document.createElement("img");
-      img.src = URL.createObjectURL(f);
+      if (!f.__imgUrl) f.__imgUrl = URL.createObjectURL(f);
+      img.src = f.__imgUrl;
       item.appendChild(img);
     } else {
       const icon = document.createElement("div");
@@ -4180,8 +4182,20 @@ function renderImportFiles() {
     nm.className = "imp-name";
     nm.textContent = f.name;
     item.appendChild(nm);
+    const rm = document.createElement("button");
+    rm.className = "imp-remove";
+    rm.textContent = "✕";
+    rm.title = "移除该文件";
+    rm.onclick = () => removeImportFile(i);
+    item.appendChild(rm);
     list.appendChild(item);
-  }
+  });
+}
+
+function removeImportFile(i) {
+  const [f] = importFiles.splice(i, 1);
+  if (f && f.__imgUrl) { URL.revokeObjectURL(f.__imgUrl); delete f.__imgUrl; }
+  renderImportFiles();
 }
 
 /* 下载 Excel 模板（接口需鉴权，带 token 取 blob 再保存） */
