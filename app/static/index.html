@@ -216,6 +216,10 @@
   /* 入口右上角数量角标 */
   .feat .f .badge{position:absolute;top:8px;right:10px;min-width:18px;height:18px;border-radius:9px;background:var(--red);color:#fff;font-size:11px;line-height:18px;padding:0 5px;box-sizing:border-box;}
   .feat .f .badge.hide{display:none;}
+  /* 上传页待确认题入口角标 */
+  .review-entry{position:relative;}
+  .review-entry .badge{position:absolute;top:4px;right:12px;min-width:18px;height:18px;border-radius:9px;background:var(--red);color:#fff;font-size:11px;line-height:18px;padding:0 5px;box-sizing:border-box;}
+  .review-entry .badge.hide{display:none;}
   /* 错题本汇总页 */
   .wrong-hero{text-align:center;padding:26px 16px;}
   .wrong-hero .wh-num{font-size:36px;font-weight:700;color:var(--red);}
@@ -490,10 +494,6 @@
         <div class="entry-card" onclick="goTrash()">
           <div class="ec-icon">🗑️</div>
           <div><div class="ec-t">回收站</div><div class="ec-s">找回误删的题库与题目</div></div>
-        </div>
-        <div class="entry-card" onclick="goReview()">
-          <div class="ec-icon">📋</div>
-          <div><div class="ec-t">待确认题</div><div class="ec-s">AI 复检建议，人工逐条确认</div></div>
         </div>
       </div>
     </div>
@@ -1103,6 +1103,10 @@
           <div style="margin-top:14px;display:flex;flex-direction:column;gap:10px;">
             <button class="btn primary" onclick="doImport()">开始导入</button>
             <button class="btn ghost" onclick="triggerImportPick()">重新选择文件</button>
+            <div class="review-entry">
+              <button class="btn ghost" onclick="goReview()">待确认题</button>
+              <div class="badge hide" id="badge-review-import">0</div>
+            </div>
             <button class="btn ghost" onclick="downloadTemplate()">下载 Excel 模板</button>
           </div>
         </div>
@@ -1483,6 +1487,7 @@ function showView(id) {
   document.getElementById(id).classList.add("active");
   window.scrollTo(0, 0);
   syncBottomNav();
+  if (id === "view-import") loadPendingCount();
 }
 
 /* 前进：把目标视图压入访问栈；目标已在栈中则后退到该位置（去重，不重复入栈） */
@@ -2778,6 +2783,14 @@ async function emptyTrash() {
 /* ================= 待确认题（AI 复检人工确认） ================= */
 let reviewFilterDeck = null;
 
+/* 拉取全部待确认题总数，回填上传页入口角标（0 隐藏） */
+async function loadPendingCount() {
+  try {
+    const r = await api(`/api/review/pending/count`);
+    setBadge("badge-review-import", (r && r.count) || 0);
+  } catch (e) { /* 角标拉取失败时保持原样 */ }
+}
+
 function goReview(deckId) {
   reviewFilterDeck = deckId || null;
   go("view-review");
@@ -4072,6 +4085,7 @@ function goImport(attachDeckId) {
   document.getElementById("import-title").textContent = attach ? "录入题库" : "上传题库";
   document.getElementById("import-name-field").style.display = attach ? "none" : "block";
   go("view-import");
+  loadPendingCount();
 }
 
 /* 录题二选一弹窗：录入题库（批量导入，归入当前题库）/ 录入题目（手动单题） */

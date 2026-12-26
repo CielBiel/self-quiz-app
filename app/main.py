@@ -392,6 +392,22 @@ def list_pending(deck_id: int | None = None, current: dict = Depends(auth.requir
     return result
 
 
+@app.get("/api/review/pending/count", dependencies=[Depends(auth.require_auth)])
+def pending_count(current: dict = Depends(auth.require_auth)):
+    """当前账号名下全部待确认题数量（上传页入口角标用，轻量计数）。"""
+    conn = database.get_conn()
+    row = conn.execute(
+        """
+        SELECT COUNT(*) AS n FROM questions q
+        JOIN decks d ON q.deck_id = d.id
+        WHERE d.owner_id=? AND q.deleted_at IS NULL AND q.status='pending'
+        """,
+        (current["id"],),
+    ).fetchone()
+    conn.close()
+    return {"count": row["n"] or 0}
+
+
 @app.post("/api/review/{qid}/accept", dependencies=[Depends(auth.require_auth)])
 def accept_pending(qid: int, current: dict = Depends(auth.require_auth)):
     """接受 AI 建议：转为可练习题，清空原题快照。"""
