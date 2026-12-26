@@ -216,10 +216,6 @@
   /* 入口右上角数量角标 */
   .feat .f .badge{position:absolute;top:8px;right:10px;min-width:18px;height:18px;border-radius:9px;background:var(--red);color:#fff;font-size:11px;line-height:18px;padding:0 5px;box-sizing:border-box;}
   .feat .f .badge.hide{display:none;}
-  /* 上传页待确认题入口角标 */
-  .review-entry{position:relative;}
-  .review-entry .badge{position:absolute;top:4px;right:12px;min-width:18px;height:18px;border-radius:9px;background:var(--red);color:#fff;font-size:11px;line-height:18px;padding:0 5px;box-sizing:border-box;}
-  .review-entry .badge.hide{display:none;}
   /* 错题本汇总页 */
   .wrong-hero{text-align:center;padding:26px 16px;}
   .wrong-hero .wh-num{font-size:36px;font-weight:700;color:var(--red);}
@@ -333,12 +329,10 @@
 
   /* ===== 首页快捷入口 ===== */
   .entry-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:16px;}
-  .entry-card{background:var(--card);border-radius:var(--radius);padding:16px;display:flex;align-items:center;gap:12px;cursor:pointer;position:relative;}
+  .entry-card{background:var(--card);border-radius:var(--radius);padding:16px;display:flex;align-items:center;gap:12px;cursor:pointer;}
   .entry-card .ec-icon{width:40px;height:40px;border-radius:12px;background:var(--primary-soft);display:flex;align-items:center;justify-content:center;font-size:20px;flex-shrink:0;}
   .entry-card .ec-t{font-size:15px;font-weight:600;}
   .entry-card .ec-s{font-size:12px;color:var(--sub);margin-top:2px;}
-  .entry-card .badge{position:absolute;top:10px;right:12px;min-width:18px;height:18px;border-radius:9px;background:var(--red);color:#fff;font-size:11px;line-height:18px;padding:0 5px;box-sizing:border-box;}
-  .entry-card .badge.hide{display:none;}
 
   /* ===== 底部导航 ===== */
   .bottom-nav{position:fixed;left:0;right:0;bottom:0;z-index:200;display:flex;align-items:center;background:var(--card);border-top:1px solid var(--line);padding:8px 4px calc(8px + env(safe-area-inset-bottom));max-width:640px;margin:0 auto;}
@@ -480,7 +474,6 @@
         <div class="entry-card" onclick="goImport()">
           <div class="ec-icon">📤</div>
           <div><div class="ec-t">上传题库</div><div class="ec-s">Word / Excel 导入</div></div>
-          <div class="badge hide" id="badge-home-upload">0</div>
         </div>
         <div class="entry-card" onclick="goNewDeck()">
           <div class="ec-icon">＋</div>
@@ -1107,8 +1100,7 @@
             <button class="btn primary" onclick="doImport()">开始导入</button>
             <button class="btn ghost" onclick="triggerImportPick()">重新选择文件</button>
             <div class="review-entry">
-              <button class="btn ghost" onclick="goReview()">待确认题</button>
-              <div class="badge hide" id="badge-review-import">0</div>
+              <button class="btn ghost" onclick="goReview(state.importAttachDeckId || null)">待确认题</button>
             </div>
             <button class="btn ghost" onclick="downloadTemplate()">下载 Excel 模板</button>
           </div>
@@ -1490,7 +1482,6 @@ function showView(id) {
   document.getElementById(id).classList.add("active");
   window.scrollTo(0, 0);
   syncBottomNav();
-  if (id === "view-import" || id === "view-home") loadPendingCount();
   if (id === "view-deck") loadDeckStats();
 }
 
@@ -1682,7 +1673,6 @@ function hideEditBar() {
 
 async function goHome() {
   go("view-home");
-  loadPendingCount();
 }
 
 // 进入「题库」标签页：拉取并渲染我的全部题库
@@ -2788,16 +2778,6 @@ async function emptyTrash() {
 
 /* ================= 待确认题（AI 复检人工确认） ================= */
 let reviewFilterDeck = null;
-
-/* 拉取全部待确认题总数，回填上传页按钮与首页上传卡片角标（0 隐藏） */
-async function loadPendingCount() {
-  try {
-    const r = await api(`/api/review/pending/count`);
-    const n = (r && r.count) || 0;
-    setBadge("badge-review-import", n);
-    setBadge("badge-home-upload", n);
-  } catch (e) { /* 角标拉取失败时保持原样 */ }
-}
 
 function goReview(deckId) {
   reviewFilterDeck = deckId || null;
@@ -4093,7 +4073,6 @@ function goImport(attachDeckId) {
   document.getElementById("import-title").textContent = attach ? "录入题库" : "上传题库";
   document.getElementById("import-name-field").style.display = attach ? "none" : "block";
   go("view-import");
-  loadPendingCount();
 }
 
 /* 录题二选一弹窗：录入题库（批量导入，归入当前题库）/ 录入题目（手动单题） */
