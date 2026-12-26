@@ -15,6 +15,7 @@ import time
 from pathlib import Path
 
 from fastapi import FastAPI, Depends, HTTPException, UploadFile, File, Form
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -37,6 +38,29 @@ UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 # 头像图片大小上限（2MB）与允许的 MIME 类型
 AVATAR_MAX_BYTES = 2 * 1024 * 1024
 AVATAR_MIME = {"image/jpeg": "jpg", "image/png": "png"}
+
+
+def _thumb_path(image_path: str | None) -> str | None:
+    """由原图静态路径派生缩略图路径；原图为空或非导入截图时返回 None。"""
+    if not image_path:
+        return None
+    m = re.match(r"^(/uploads/imports/[^/]+)/([^/]+)$", image_path)
+    if not m:
+        return None
+    stem = Path(m.group(2)).stem
+    return f"{m.group(1)}/thumbs/{stem}.jpg"
+
+
+def _make_thumb(src: Path, dest: Path, max_width: int = 720, quality: int = 72) -> None:
+    """把导入截图压缩成等比缩略图；失败交由调用方忽略，不阻断导入。"""
+    from PIL import Image
+    with Image.open(src) as im:
+        im = im.convert("RGB")
+        if im.width > max_width:
+            ratio = max_width / im.width
+            im = im.resize((max_width, max(1, round(im.height * ratio))), Image.LANCZOS)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        im.save(dest, "JPEG", quality=quality, optimize=True)
 
 
 # 启动时初始化数据库与默认密码
@@ -357,6 +381,7 @@ def _load_pending(q) -> dict:
         "issue": q["issue"],
         "ai_fixed": q["ai_fixed"],
         "image_path": q["image_path"] if "image_path" in q.keys() else None,
+        "thumb_path": _thumb_path(q["image_path"] if "image_path" in q.keys() else None),
         "options": options,
         "original": {
             "type": q["orig_type"],
@@ -827,6 +852,7 @@ def _load_question(q) -> dict:
         "analysis": q["analysis"],
         "note": q["note"],
         "image_path": q["image_path"] if "image_path" in q.keys() else None,
+        "thumb_path": _thumb_path(q["image_path"] if "image_path" in q.keys() else None),
         "options": options,
         "record": {
             "times": _num("times"),
@@ -2081,6 +2107,12 @@ async def upload_import_files(
                 safe = re.sub(r"[^\w.\-一-龥]", "_", Path(f.filename).name)
                 dest = img_dir / safe
                 dest.write_bytes(data)
+                # 生成压缩缩略图，供待确认/练习列表轻量展示；失败不阻断导入
+                try:
+                    thumb = img_dir / "thumbs" / f"{Path(safe).stem}.jpg"
+                    _make_thumb(dest, thumb)
+                except Exception:
+                    logger.warning("缩略图生成失败：%s", safe)
                 image_rel = f"/uploads/imports/{batch}/{safe}"
                 saved.append({"path": str(dest), "source": f.filename, "image_rel": image_rel})
             else:
@@ -2090,8 +2122,9 @@ async def upload_import_files(
                 tmp_paths.append(tmp_path)
                 saved.append({"path": tmp_path, "source": f.filename, "image_rel": None})
 
-        result = importer.import_files(
-            saved, current["id"],
+        # OCR/解析是 CPU 密集操作，放进线程池执行，避免阻塞事件循环导致其他请求白屏
+        result = await run_in_threadpool(
+            importer.import_files, saved, current["id"],
             deck_name=deck_name.strip() or None,
             deck_id=target_deck_id,
         )

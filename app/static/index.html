@@ -2241,7 +2241,8 @@ function renderQuestion() {
   state.answered = !!ans;
   state.picked = [];
 
-  const qImg = q.image_path ? `<img class="q-img" src="${q.image_path}" alt="题目原图">` : "";
+  const qSrc = q.thumb_path || q.image_path;
+  const qImg = qSrc ? `<img class="q-img" src="${qSrc}" alt="题目原图" loading="lazy" onclick="window.open('${q.image_path || qSrc}')">` : "";
   document.getElementById("q-content").innerHTML =
     `<span class="q-type">${TYPE_LABEL[q.type] || "未知"}</span><span class="q-no">${state.idx + 1}、</span>${q.content}${qImg}`;
 
@@ -2321,7 +2322,8 @@ function renderReview() {
   state.answered = true;
   state.picked = [];
 
-  const qImg = q.image_path ? `<img class="q-img" src="${q.image_path}" alt="题目原图">` : "";
+  const qSrc = q.thumb_path || q.image_path;
+  const qImg = qSrc ? `<img class="q-img" src="${qSrc}" alt="题目原图" loading="lazy" onclick="window.open('${q.image_path || qSrc}')">` : "";
   document.getElementById("q-content").innerHTML =
     `<span class="q-type">${TYPE_LABEL[q.type] || "未知"}</span><span class="q-no">${state.idx + 1}、</span>${q.content}${qImg}`;
 
@@ -3005,7 +3007,7 @@ function renderReviewCard(it) {
       <h5>建议题干</h5>
       <div>${escapeHtml(it.content)}</div>
     </div>
-    ${it.image_path ? `<div class="review-block"><h5>原图</h5><img class="review-img" src="${it.image_path}" alt="导入原图"></div>` : ""}
+    ${it.image_path ? `<div class="review-block"><h5>原图</h5><img class="review-img" loading="lazy" src="${it.thumb_path || it.image_path}" alt="导入原图" onclick="window.open('${it.image_path}')"></div>` : ""}
     ${optsHtml ? `<div class="review-block"><h5>建议选项</h5><div class="review-opts">${optsHtml}</div></div>` : ""}
     ${it.answer ? `<div class="review-block"><h5>参考答案</h5><div>${escapeHtml(it.answer)}</div></div>` : ""}
     ${it.analysis ? `<div class="review-block"><h5>解析</h5><div>${escapeHtml(it.analysis)}</div></div>` : ""}
