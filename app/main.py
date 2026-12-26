@@ -1121,6 +1121,13 @@ def deck_stats(deck_id: int, current: dict = Depends(auth.require_auth)):
         """,
         (uid, deck_id),
     ).fetchall()
+    pending = conn.execute(
+        """
+        SELECT COUNT(*) AS n FROM questions
+        WHERE deck_id = ? AND deleted_at IS NULL AND status='pending'
+        """,
+        (deck_id,),
+    ).fetchone()
     conn.close()
 
     by_type = {"single": 0, "multi": 0, "judge": 0, "blank": 0, "calc": 0, "essay": 0}
@@ -1130,6 +1137,7 @@ def deck_stats(deck_id: int, current: dict = Depends(auth.require_auth)):
         "wrong_total": totals["wrong"] or 0,
         "favorite_total": totals["fav"] or 0,
         "chop_total": totals["chop"] or 0,
+        "pending_total": pending["n"] or 0,
         "wrong_by_type": by_type,
     }
 
