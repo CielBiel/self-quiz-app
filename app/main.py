@@ -917,10 +917,22 @@ def update_question(question_id: int, body: QuestionEditBody, current: dict = De
         raise HTTPException(status_code=400, detail="题型不合法")
 
     conn = database.get_conn()
-    q = _owned_question(conn, question_id, current["id"])
+    # 待确认（pending）题同样允许主人手动编辑：仅校验本人未删，不限制 status；
+    # UPDATE 语句不动 status，保存后仍留在待确认队列，需再次「接受建议」才入库。
+    q = conn.execute(
+        """
+        SELECT q.* FROM questions q JOIN decks d ON q.deck_id=d.id
+        WHERE q.id=? AND d.owner_id=? AND q.deleted_at IS NULL
+        """,
+        (question_id, current["id"]),
+    ).fetchone()
     if not q:
         conn.close()
         raise HTTPException(status_code=404, detail="题目不存在")
+
+    if not body.content.strip():
+        conn.close()
+        raise HTTPException(status_code=400, detail="题干不能为空")
 
     answer = body.answer.strip()
     if body.type == "multi":

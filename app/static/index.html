@@ -146,6 +146,7 @@
   .review-opts .ro .rl{font-weight:600;flex-shrink:0;}
   .review-actions{display:flex;gap:10px;margin-top:12px;}
   .review-actions .btn{flex:1;}
+  .review-edit-btn{margin-left:auto;background:var(--primary-soft);color:var(--primary);border:none;border-radius:8px;padding:4px 10px;font-size:12px;cursor:pointer;white-space:nowrap;}
   /* AI 批改结果 */
   .grade-result{margin-top:12px;border-radius:12px;padding:12px 14px;background:var(--primary-soft);}
   .grade-score{font-size:26px;font-weight:700;color:var(--primary);}
@@ -827,7 +828,7 @@
         <div class="back" onclick="goParent()">‹</div>
         <div style="font-size:17px;font-weight:600;">编辑题目</div>
         <div style="flex:1;"></div>
-        <div class="back" onclick="deleteCurrent()" title="删除本题">🗑</div>
+        <div class="back" id="edit-delete-btn" onclick="deleteCurrent()" title="删除本题">🗑</div>
       </div>
     </div>
 
@@ -1349,6 +1350,7 @@ const state = {
   importAttachDeckId: null,  // 上传页追加模式：非空表示新题归入当前题库，null 表示新建题库
   isOwner: true,   // 当前题库是否本人所有；好友公开题库为 false，隐藏录题/编辑/删除/改名等入口
   questions: [],   // 当前练习的题目数组
+  reviewList: [],  // 待确认队列当前缓存的题目（供编辑入口回填）
   idx: 0,
   mode: "order",
   viewMode: "answer",   // answer 答题 / review 背题（纯观看）
@@ -2554,18 +2556,37 @@ function showBlankAnswer() {
 }
 
 /* ================= 题目编辑 ================= */
-const editState = { id: null, type: "single", content: "", answer: "", analysis: "", options: [] };
+const editState = { id: null, source: "quiz", type: "single", content: "", answer: "", analysis: "", options: [] };
 const TYPE_OPTIONS = [["single", "单选"], ["multi", "多选"], ["judge", "判断"], ["blank", "填空"], ["calc", "计算"], ["essay", "问答"]];
+const VALID_EDIT_TYPES = TYPE_OPTIONS.map(([v]) => v);
 
 function openEdit() {
   if (!state.isOwner) { alert("仅题库主人可编辑"); return; }
   const q = state.questions[state.idx];
+  editState.source = "quiz";
   editState.id = q.id;
   editState.type = q.type;
   editState.content = q.content;
   editState.answer = q.answer || "";
   editState.analysis = q.analysis || "";
   editState.options = q.options.map(o => ({ label: o.label, text: o.text }));
+  document.getElementById("edit-delete-btn").style.display = "";
+  renderEditForm();
+  go("view-edit");
+}
+
+// 从待确认队列进入编辑：复用同一编辑页，保存后仍留在待确认队列
+function openReviewEdit(id) {
+  const it = state.reviewList.find(x => x.id === id);
+  if (!it) { alert("题目数据已失效，请返回待确认列表刷新后重试"); return; }
+  editState.source = "review";
+  editState.id = it.id;
+  editState.type = VALID_EDIT_TYPES.includes(it.type) ? it.type : "single";
+  editState.content = it.content || "";
+  editState.answer = it.answer || "";
+  editState.analysis = it.analysis || "";
+  editState.options = (it.options || []).map(o => ({ label: o.label, text: o.text }));
+  document.getElementById("edit-delete-btn").style.display = "none";
   renderEditForm();
   go("view-edit");
 }
@@ -2668,6 +2689,7 @@ async function saveEdit() {
     const ta = document.getElementById("edit-essay-answer");
     if (ta) editState.answer = ta.value;
   }
+  if (!editState.content.trim()) { alert("题干不能为空"); return; }
   relabelOptions();
   const body = {
     type: editState.type,
@@ -2679,7 +2701,12 @@ async function saveEdit() {
   await api(`/api/questions/${editState.id}`, {
     method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
   });
-  // 刷新当前题数据并返回答题页
+  // 待确认题：保存后仍留在队列，刷新待确认列表并返回；需再次「接受建议」才入库
+  if (editState.source === "review") {
+    goReview(reviewFilterDeck);
+    return;
+  }
+  // 练习题：刷新当前题数据并返回答题页
   const q = state.questions[state.idx];
   const fresh = await api(`/api/questions/${q.id}`);
   Object.assign(q, fresh);
@@ -2816,6 +2843,7 @@ async function loadReview() {
   try {
     const qs = reviewFilterDeck ? `?deck_id=${reviewFilterDeck}` : "";
     const items = await api(`/api/review/pending${qs}`);
+    state.reviewList = items;
     tip.textContent = `共 ${items.length} 道待确认题，AI 复检建议待人工逐条确认；确认后才会进入练习。`;
     if (!items.length) { box.innerHTML = `<div class="muted" style="padding:16px;">暂无待确认题 🎉</div>`; return; }
     box.innerHTML = items.map(renderReviewCard).join("");
@@ -2967,6 +2995,7 @@ function renderReviewCard(it) {
       <span class="review-deck">${escapeHtml(it.deck_name || "")}</span>
       ${issueHtml}
       <span class="review-deck">${it.ai_fixed ? "AI 已规整" : "规则解析"}</span>
+      <button class="review-edit-btn" onclick="openReviewEdit(${it.id})" title="手动编辑本题">✏️ 编辑</button>
     </div>
     <div class="review-block">
       <h5>建议题干</h5>
