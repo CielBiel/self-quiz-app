@@ -63,6 +63,36 @@ def _make_thumb(src: Path, dest: Path, max_width: int = 720, quality: int = 72) 
         im.save(dest, "JPEG", quality=quality, optimize=True)
 
 
+def _delete_question_image(image_path: str | None) -> None:
+    """删除题目关联的导入截图：原图与派生缩略图；文件缺失/删除失败均忽略，不阻断主流程。
+
+    题图静态路径形如 /uploads/imports/<batch>/<safe>，对应磁盘文件在 UPLOAD_DIR 之下。
+    """
+    if not image_path:
+        return
+    if not image_path.startswith("/uploads/"):
+        return
+    rel = image_path[len("/uploads/"):]
+    targets = [UPLOAD_DIR / rel]
+    thumb = _thumb_path(image_path)
+    if thumb:
+        targets.append(UPLOAD_DIR / thumb[len("/uploads/"):])
+    for t in targets:
+        try:
+            if t.is_file():
+                t.unlink()
+        except OSError:
+            logger.warning("题图删除失败：%s", t, exc_info=True)
+    # 清理删除后留下的空 thumbs 子目录与批次目录（忽略非空/无权限等情况）
+    try:
+        batch_dir = UPLOAD_DIR / Path(rel).parent
+        thumbs_dir = batch_dir / "thumbs"
+        if thumbs_dir.is_dir() and not any(thumbs_dir.iterdir()):
+            thumbs_dir.rmdir()
+        if batch_dir.is_dir() and not any(batch_dir.iterdir()):
+            batch_dir.rmdir()
+    except OSError:
+        pass
 # 启动时初始化数据库与默认密码
 def _lan_ips() -> list[str]:
     """枚举本机非回环 IPv4 地址，供手机/局域网访问时参考。"""
@@ -441,9 +471,10 @@ def accept_pending(qid: int, current: dict = Depends(auth.require_auth)):
     if not q or q["status"] != "pending":
         conn.close()
         raise HTTPException(status_code=404, detail="题目不存在")
+    image_path = q["image_path"]
     conn.execute(
         """
-        UPDATE questions SET status='approved',
+        UPDATE questions SET status='approved', image_path=NULL,
           orig_type=NULL, orig_content=NULL, orig_options=NULL, orig_answer=NULL, issue=NULL,
           updated_at=datetime('now','localtime')
         WHERE id=?
@@ -452,6 +483,8 @@ def accept_pending(qid: int, current: dict = Depends(auth.require_auth)):
     )
     conn.commit()
     conn.close()
+    # 题目确认无误后，导入截图不再保留：删除原图与缩略图
+    _delete_question_image(image_path)
     return {"ok": True}
 
 
@@ -463,10 +496,13 @@ def reject_pending(qid: int, current: dict = Depends(auth.require_auth)):
     if not q:
         conn.close()
         raise HTTPException(status_code=404, detail="题目不存在")
+    image_path = q["image_path"]
     conn.execute("DELETE FROM options WHERE question_id=?", (qid,))
     conn.execute("DELETE FROM questions WHERE id=?", (qid,))
     conn.commit()
     conn.close()
+    # 驳回删题后，同步删除对应的导入截图
+    _delete_question_image(image_path)
     return {"ok": True}
 
 
@@ -474,19 +510,29 @@ def reject_pending(qid: int, current: dict = Depends(auth.require_auth)):
 def accept_all_pending(deck_id: int | None = None, current: dict = Depends(auth.require_auth)):
     """批量接受：某题库（或全部）待确认题一次性转为可练习。"""
     conn = database.get_conn()
-    sql = """
-        UPDATE questions SET status='approved',
-          orig_type=NULL, orig_content=NULL, orig_options=NULL, orig_answer=NULL, issue=NULL,
-          updated_at=datetime('now','localtime')
-        WHERE deck_id IN (SELECT id FROM decks WHERE owner_id=?) AND status='pending' AND deleted_at IS NULL
-    """
+    where = "deck_id IN (SELECT id FROM decks WHERE owner_id=?) AND status='pending' AND deleted_at IS NULL"
     params: list = [current["id"]]
     if deck_id:
-        sql += " AND deck_id=?"
+        where += " AND deck_id=?"
         params.append(deck_id)
-    cur = conn.execute(sql, params)
+    # 先取出待通过题目的题图，供通过后清理磁盘文件
+    rows = conn.execute(
+        f"SELECT id, image_path FROM questions WHERE {where}", params,
+    ).fetchall()
+    image_paths = [r["image_path"] for r in rows]
+    cur = conn.execute(
+        f"""
+        UPDATE questions SET status='approved', image_path=NULL,
+          orig_type=NULL, orig_content=NULL, orig_options=NULL, orig_answer=NULL, issue=NULL,
+          updated_at=datetime('now','localtime')
+        WHERE {where}
+        """,
+        params,
+    )
     conn.commit()
     conn.close()
+    for image_path in image_paths:
+        _delete_question_image(image_path)
     return {"ok": True, "count": cur.rowcount}
 
 
@@ -1314,9 +1360,11 @@ def destroy_trash_question(question_id: int, current: dict = Depends(auth.requir
     if not q:
         conn.close()
         raise HTTPException(status_code=404, detail="题目不存在")
+    image_path = q["image_path"]
     conn.execute("DELETE FROM questions WHERE id=?", (question_id,))
     conn.commit()
     conn.close()
+    _delete_question_image(image_path)
     return {"ok": True}
 
 
@@ -1324,6 +1372,14 @@ def destroy_trash_question(question_id: int, current: dict = Depends(auth.requir
 def empty_trash(current: dict = Depends(auth.require_auth)):
     """清空当前用户回收站：物理删除全部已删题库与单题，不可再找回。"""
     conn = database.get_conn()
+    trash_rows = conn.execute(
+        """
+        SELECT q.image_path FROM questions q
+        JOIN decks d ON q.deck_id=d.id
+        WHERE d.owner_id=? AND q.deleted_at IS NOT NULL
+        """,
+        (current["id"],),
+    ).fetchall()
     conn.execute(
         """
         DELETE FROM questions WHERE deck_id IN (SELECT id FROM decks WHERE owner_id=?)
@@ -1337,6 +1393,8 @@ def empty_trash(current: dict = Depends(auth.require_auth)):
     )
     conn.commit()
     conn.close()
+    for r in trash_rows:
+        _delete_question_image(r["image_path"])
     return {"ok": True}
 
 
