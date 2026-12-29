@@ -2114,7 +2114,8 @@ function toViewLetters(q, letters) {
   const map = {};
   (q._viewOpts || []).forEach(v => { map[v.orig] = v.newLabel; });
   const raw = (letters || "").split("");
-  const letterArr = raw.filter(ch => /[A-H]/.test(ch));
+  // 兼容老库小写答案：先识别 A-H/a-h 并统一大写，再按乱序位置换算
+  const letterArr = raw.filter(ch => /[A-Ha-h]/.test(ch)).map(ch => ch.toUpperCase());
   // 判断题“对/错”等非字母答案：原样返回
   if (!letterArr.length) return raw.map(ch => map[ch] || ch).join("");
   const mapped = [...new Set(letterArr.map(ch => map[ch] || ch))];
@@ -2204,8 +2205,8 @@ async function startPractice(mode, qtype, answerDir = null, resume = false, arra
 /* ================= 渲染单题 ================= */
 /* 给选项/判断按钮上色：正确项标绿，误选项标红；没选的错误项保持中性 */
 function paintOptions(q, userLabel) {
-  const correctSet = (q.answer || "").match(/[A-H对错]/g) || [];
-  const userSet = (userLabel || "").match(/[A-H对错]/g) || [];
+  const correctSet = ((q.answer || "").match(/[A-Ha-h对错]/g) || []).map(ch => ch.toUpperCase());
+  const userSet = ((userLabel || "").match(/[A-Ha-h对错]/g) || []).map(ch => ch.toUpperCase());
   document.querySelectorAll("#q-opts .opt, #judge-box .opt").forEach(el => {
     el.classList.remove("sel", "right", "wrong");
     const lab = el.dataset.label;
@@ -2333,7 +2334,7 @@ function renderReview() {
   const optsBox = document.getElementById("q-opts");
   const judgeBox = document.getElementById("judge-box");
   const essayBox = document.getElementById("essay-box");
-  const correctSet = (q.answer || "").match(/[A-H对错]/g) || [];
+  const correctSet = ((q.answer || "").match(/[A-Ha-h对错]/g) || []).map(ch => ch.toUpperCase());
 
   // 选项：正确项标绿，其余普通；全部不可点击；判断题只显示对错按钮
   const isJudge = q.type === "judge";
@@ -2515,6 +2516,7 @@ function showEssayAnswer() {
   const q = state.questions[state.idx];
   document.getElementById("q-analysis-box").style.display = "block";
   document.getElementById("q-analysis").textContent = q.answer;
+  document.getElementById("next-box").style.display = "block";
 }
 
 /* 简答/论述：提交作答后由 AI 批改，结果仅当场展示，不写入记录 */
@@ -2551,6 +2553,8 @@ async function submitEssay() {
   } finally {
     btn.disabled = false;
     btn.textContent = "提交并 AI 批改";
+    // 主观题不判分：批改结束后出现“下一题”，手动翻页
+    document.getElementById("next-box").style.display = "block";
   }
 }
 
@@ -2559,6 +2563,7 @@ function showBlankAnswer() {
   const q = state.questions[state.idx];
   document.getElementById("q-analysis-box").style.display = "block";
   document.getElementById("q-analysis").textContent = q.answer;
+  document.getElementById("next-box").style.display = "block";
 }
 
 /* ================= 题目编辑 ================= */

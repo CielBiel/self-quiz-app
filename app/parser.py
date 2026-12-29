@@ -350,10 +350,10 @@ def parse_paragraphs(ps: List[str]) -> Tuple[List[Dict], List[str]]:
                 if note:
                     target["analysis"] = (target.get("analysis", "") + "\n" + note).strip()
             elif target["type"] == "multi":
-                # 多选答案如 ACD → 拆成字母列表，入库时用逗号分隔
-                target["answer"] = ",".join(sorted(set(raw)))
+                # 多选答案如 ACD → 拆成字母列表，入库时用逗号分隔；字母统一大写
+                target["answer"] = ",".join(sorted(set(raw.upper())))
             else:
-                target["answer"] = raw
+                target["answer"] = raw.strip().upper()
             target["_answered"] = True
             continue
 
@@ -397,9 +397,9 @@ def parse_paragraphs(ps: List[str]) -> Tuple[List[Dict], List[str]]:
                     if note:
                         current["analysis"] = note
             elif current["type"] == "multi":
-                current["answer"] = ",".join(sorted(set(raw_ans)))
+                current["answer"] = ",".join(sorted(set(raw_ans.upper())))
             else:
-                current["answer"] = raw_ans
+                current["answer"] = raw_ans.strip().upper()
         continue
 
     close_current()

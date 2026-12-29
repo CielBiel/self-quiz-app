@@ -1006,8 +1006,10 @@ def update_question(question_id: int, body: QuestionEditBody, current: dict = De
 
     answer = body.answer.strip()
     if body.type == "multi":
-        # 多选答案归一为字母去重、逗号分隔
-        answer = ",".join(sorted(set(ch for ch in answer if ch.isalpha())))
+        # 多选答案归一为字母大写、去重、逗号分隔
+        answer = ",".join(sorted(set(ch.upper() for ch in answer if ch.isalpha())))
+    elif body.type == "single":
+        answer = "".join(ch.upper() for ch in answer if ch.isalpha())
 
     conn.execute(
         """
@@ -1064,8 +1066,10 @@ def add_question(deck_id: int, body: QuestionEditBody, current: dict = Depends(a
 
     answer = body.answer.strip()
     if body.type == "multi":
-        # 多选答案归一为字母去重、逗号分隔
-        answer = ",".join(sorted(set(ch for ch in answer if ch.isalpha())))
+        # 多选答案归一为字母大写、去重、逗号分隔
+        answer = ",".join(sorted(set(ch.upper() for ch in answer if ch.isalpha())))
+    elif body.type == "single":
+        answer = "".join(ch.upper() for ch in answer if ch.isalpha())
     if body.type == "judge" and answer not in ("对", "错"):
         conn.close()
         raise HTTPException(status_code=400, detail="判断题答案须为 对/错")

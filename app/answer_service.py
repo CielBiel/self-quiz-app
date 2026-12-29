@@ -21,9 +21,9 @@ def grade(qtype: str, user_answer: str, correct_answer: str):
     correct = (correct_answer or "").strip()
 
     if qtype == "multi":
-        # 多选按选项集合比较，兼容字母串或逗号分隔
-        user_set = set(ch for ch in user if ch.isalpha())
-        correct_set = set(ch for ch in correct if ch.isalpha())
+        # 多选按选项集合比较，兼容字母串或逗号分隔；字母统一大写后比较
+        user_set = set(ch.upper() for ch in user if ch.isalpha())
+        correct_set = set(ch.upper() for ch in correct if ch.isalpha())
         return user_set == correct_set
 
     # 判断题：兼容历史提交成 A/B 的作答，映射 A→对、B→错后归一比较
@@ -36,8 +36,8 @@ def grade(qtype: str, user_answer: str, correct_answer: str):
             user = "错"
         return user == correct
 
-    # 单选：字符串归一后比较
-    return user == correct
+    # 单选：字母去空格、大写归一后比较
+    return user.upper() == correct.upper()
 
 
 def _deck_wrong_threshold(conn, deck_id: int) -> int:
