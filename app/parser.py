@@ -16,6 +16,8 @@
 import re
 from typing import List, Dict, Tuple
 
+from .quiz_types import SUBJECTIVE_TYPES, OPTION_TYPES, OBJECTIVE_TYPES
+
 # 题干：以“数字 + 点号/顿号”开头（group1=题号，group2=题干）
 RE_QUESTION = re.compile(r"^(\d+)\s*[.．、]\s*(.+)$")
 # 选项：以 A~H + 点/顿号 开头
@@ -241,7 +243,7 @@ def parse_paragraphs(ps: List[str]) -> Tuple[List[Dict], List[str]]:
             continue
 
         # 3) 主观题答案标记行：后续段落并入参考答案
-        if RE_ESSAY_MARK.match(line) and current is not None and current["type"] in ("essay", "blank", "calc"):
+        if RE_ESSAY_MARK.match(line) and current is not None and current["type"] in SUBJECTIVE_TYPES:
             current["_in_answer"] = True
             continue
 
@@ -263,7 +265,7 @@ def parse_paragraphs(ps: List[str]) -> Tuple[List[Dict], List[str]]:
 
         # 4) 选项行（客观题收集；题型未定的题目也先收下，避免选项被漏）
         m_opt = RE_OPTION.match(line)
-        if m_opt and current is not None and current["type"] not in ("essay", "blank", "calc"):
+        if m_opt and current is not None and current["type"] not in SUBJECTIVE_TYPES:
             # 判断题只存「对/错」答案，不收集 A/B 字母选项（前端用对错按钮作答）
             if current["type"] == "judge":
                 continue
@@ -300,7 +302,7 @@ def parse_paragraphs(ps: List[str]) -> Tuple[List[Dict], List[str]]:
             looks_like_stem = bool(re.search(r"[？?]", line))
             # 主观题下的编号段：尚未收到答案且不像设问题干时，视为答案分点并入；
             # 已收到答案后再遇编号行，说明是新题，走下面的关闭新建流程。
-            if (current is not None and current["type"] in ("essay", "blank", "calc")
+            if (current is not None and current["type"] in SUBJECTIVE_TYPES
                     and not current.get("_answered") and not looks_like_stem):
                 seg = re.sub(r"^\d+\s*[.．、]\s*", "", line).strip()
                 if not _is_noise_line(seg):
@@ -329,7 +331,7 @@ def parse_paragraphs(ps: List[str]) -> Tuple[List[Dict], List[str]]:
 
         # 5.6) 中文序号题干（论述卷库：一. / 二. …）→ 主观题下收束上一题并新建
         m_cn = RE_CN_QUESTION.match(line)
-        if m_cn and (current is None or current["type"] in ("essay", "blank", "calc")):
+        if m_cn and (current is None or current["type"] in SUBJECTIVE_TYPES):
             close_current()
             pending_split = False
             current = new_question(qtype, _clean_content(m_cn.group(2)))
@@ -337,7 +339,7 @@ def parse_paragraphs(ps: List[str]) -> Tuple[List[Dict], List[str]]:
 
         # 6) 旧格式独立答案行（正确答案：/ 答案：/ 【答案】）
         m_ans = RE_ANSWER_ANY.match(line)
-        if m_ans and current is not None and current["type"] in ("single", "multi", "judge"):
+        if m_ans and current is not None and current["type"] in OBJECTIVE_TYPES:
             raw = m_ans.group(1)
             # 串行块的答案实际属于拆分前的第一题，回填到前一题
             target = items[-1] if pending_split else current
@@ -357,7 +359,7 @@ def parse_paragraphs(ps: List[str]) -> Tuple[List[Dict], List[str]]:
 
         # 7) 主观题答案正文：题干之后的普通段落一律归入参考答案
         #    （兼容有「参考答案：」标记和无标记两种卷库；主观题没有选项，题干段后即答案段）
-        if current is not None and current["type"] in ("essay", "blank", "calc"):
+        if current is not None and current["type"] in SUBJECTIVE_TYPES:
             seg = re.sub(r"^(?:【答案】|正确答案|答案)\s*[：:]?\s*", "", line).strip()
             seg = re.sub(r"^(答|解|参考答案|参考要点)\s*[：:]\s*", "", seg).strip()
             # 去掉答案尾部孤立的作答次数噪声，如「……要求。4次」
@@ -373,7 +375,7 @@ def parse_paragraphs(ps: List[str]) -> Tuple[List[Dict], List[str]]:
         stem = re.sub(r"\s{2,}", " ", stem)
 
         if current is not None and not current.get("_has_options"):
-            if current["type"] in ("essay", "blank", "calc"):
+            if current["type"] in SUBJECTIVE_TYPES:
                 # 主观题续段属参考答案，不拼进题干
                 current["answer"] = (current["answer"] + "\n" + stem).strip()
                 current["_answered"] = True
@@ -422,7 +424,7 @@ def parse_paragraphs(ps: List[str]) -> Tuple[List[Dict], List[str]]:
             letters = [a for a in (it["answer"] or "").upper() if a in "ABCDEFGH"]
             it["type"] = "multi" if len(letters) >= 2 else "single"
         # √ 选项兜底：客观题仍无答案时，用带对勾的选项标号回填
-        if it["type"] in ("single", "multi") and not it["answer"] and it.get("_correct_label"):
+        if it["type"] in OPTION_TYPES and not it["answer"] and it.get("_correct_label"):
             it["answer"] = it["_correct_label"]
 
     # 剔除文档标题 / 前言残题：题型未定、无答案、无选项、且不含问号设问
@@ -438,9 +440,9 @@ def parse_paragraphs(ps: List[str]) -> Tuple[List[Dict], List[str]]:
 
     # ---- 解析后校验，收集警告 ----
     for idx, it in enumerate(items, start=1):
-        if it["type"] in ("single", "multi") and len(it["options"]) > 4:
+        if it["type"] in OPTION_TYPES and len(it["options"]) > 4:
             warnings.append(f"第{idx}题选项超过4个（{len(it['options'])}），源文件可能混入两题：{it['content'][:20]}…")
-        if it["type"] in ("single", "multi", "judge") and not it["answer"]:
+        if it["type"] in OBJECTIVE_TYPES and not it["answer"]:
             warnings.append(f"第{idx}题缺少答案：{it['content'][:20]}…")
         if not it["content"]:
             warnings.append(f"第{idx}题题干为空")

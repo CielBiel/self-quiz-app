@@ -10,6 +10,8 @@ from typing import List, Dict, Tuple
 
 import openpyxl
 
+from .quiz_types import OPTION_TYPES
+
 # 选项列：列名形如 “选项A”“A”“选项1”，这里只识别 A~H 字母
 _RE_OPT_COL = re.compile(r"^选项?([A-H])$")
 
@@ -137,7 +139,7 @@ def parse_workbook(file_path: str) -> Tuple[List[Dict], List[str]]:
             answer, judge_note = _normalize_judge(answer_raw)
             if judge_note and not analysis:
                 analysis = judge_note
-        elif qtype in ("single", "multi"):
+        elif qtype in OPTION_TYPES:
             answer = _normalize_objective(answer_raw, qtype)
         # blank / calc / essay：答案即参考答案原文，不做改写
 

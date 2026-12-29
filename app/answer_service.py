@@ -5,6 +5,7 @@
 - 每答一题，累计作答次数、答对次数，并更新错题/收藏状态。
 """
 from . import database
+from .quiz_types import SUBJECTIVE_TYPES
 
 
 def grade(qtype: str, user_answer: str, correct_answer: str):
@@ -13,7 +14,7 @@ def grade(qtype: str, user_answer: str, correct_answer: str):
     :return: True 答对 / False 答错 / None 主观题不判分
     """
     # 主观题（简答/论述、填空、计算）需自行对照参考答案，不自动判分
-    if qtype in ("essay", "blank", "calc"):
+    if qtype in SUBJECTIVE_TYPES:
         return None
 
     user = (user_answer or "").strip()

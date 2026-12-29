@@ -25,6 +25,8 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+from .quiz_types import normalize_question_type
+
 logger = logging.getLogger("llm_service")
 
 DEFAULTS = {
@@ -258,7 +260,8 @@ def review_question(raw: dict, timeout: float | None = None) -> dict:
         return None
 
     return {
-        "type": str(parsed.get("type", raw.get("type", "essay"))).strip(),
+        # 模型返回非法题型时先回退规则原题型（原题型也可能是 unknown，由入库层再兜底）
+        "type": normalize_question_type(parsed.get("type"), fallback=raw.get("type", "essay")),
         "content": str(parsed.get("content", "")).strip(),
         "options": options,
         "answer": str(parsed.get("answer", raw.get("answer", ""))).strip(),
@@ -341,9 +344,7 @@ def grade_essay(content: str, reference: str, user_answer: str, timeout: float |
 # ---------------------------------------------------------------------------
 # AI 题库助手（对话式建议；仅返回建议，落地由后端校验后执行）
 # ---------------------------------------------------------------------------
-
-# 题型编码与 main.py QUESTION_TYPES 对齐，这里硬编码避免循环导入
-_ASSISTANT_TYPES = ("single", "multi", "judge", "blank", "calc", "essay")
+# 题型编码统一取自 quiz_types，避免多处硬编码
 
 _ASSISTANT_SYSTEM = """你是一个题库整理助手，帮助用户在对话中检查、修改、补充当前题库的题目。
 
@@ -380,9 +381,7 @@ _ASSISTANT_USER_TMPL = """题库：{deck_title}
 
 def _norm_assistant_question(q: dict) -> dict:
     """规整助手返回的题目结构，字段兜底，题型与选项清洗。"""
-    qtype = str(q.get("type", "essay")).strip()
-    if qtype not in _ASSISTANT_TYPES:
-        qtype = "essay"
+    qtype = normalize_question_type(q.get("type"))
     options = []
     for opt in q.get("options", []) or []:
         if isinstance(opt, dict) and opt.get("text"):

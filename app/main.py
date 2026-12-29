@@ -21,6 +21,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from . import database, auth, answer_service, importer, llm_service
+from .quiz_types import QUESTION_TYPES, OPTION_TYPES
 
 # 日志输出到 stderr（systemd 采集进 journalctl），便于排查 AI 复检失败原因
 logging.basicConfig(
@@ -139,10 +140,6 @@ def on_startup():
 class LoginBody(BaseModel):
     username: str
     password: str
-
-
-# 允许的题型：single 单选 / multi 多选 / judge 判断 / blank 填空 / calc 计算 / essay 简答·问答
-QUESTION_TYPES = ("single", "multi", "judge", "blank", "calc", "essay")
 
 
 class AnswerBody(BaseModel):
@@ -563,7 +560,7 @@ def _detect_suspicious(conn, uid: int) -> list:
             reasons.append("题型识别异常")
         if not (r["content"] or "").strip():
             reasons.append("题干为空")
-        if r["type"] in ("single", "multi") and not opts:
+        if r["type"] in OPTION_TYPES and not opts:
             reasons.append("客观题缺少选项")
         if _RE_INLINE_OPTION.search(r["content"] or "") and not opts:
             reasons.append("题干疑似串行选项未拆分")
@@ -1215,9 +1212,11 @@ def deck_stats(deck_id: int, current: dict = Depends(auth.require_auth)):
     ).fetchone()
     conn.close()
 
-    by_type = {"single": 0, "multi": 0, "judge": 0, "blank": 0, "calc": 0, "essay": 0}
+    by_type = {t: 0 for t in QUESTION_TYPES}
     for r in rows:
-        by_type[r["type"]] = r["n"]
+        # 库里历史脏数据可能带未知/空题型，兜底归到 essay，避免分组取键 KeyError
+        t = r["type"] if r["type"] in QUESTION_TYPES else "essay"
+        by_type[t] = by_type.get(t, 0) + r["n"]
     return {
         "wrong_total": totals["wrong"] or 0,
         "favorite_total": totals["fav"] or 0,

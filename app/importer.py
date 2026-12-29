@@ -18,6 +18,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from . import database, parser, excel_parser, llm_service
+from .quiz_types import QUESTION_TYPES, SUBJECTIVE_TYPES, OPTION_TYPES
 
 logger = logging.getLogger("importer")
 
@@ -42,7 +43,7 @@ def _needs_review(raw: dict) -> bool:
         return raw.get("issue") != "answer_only"
     if t in ("", "unknown"):
         return True
-    if t in ("single", "multi"):
+    if t in OPTION_TYPES:
         if not raw.get("options"):
             return True
         if not (raw.get("answer") or "").strip():
@@ -119,8 +120,19 @@ def _review_one(raw: dict) -> dict:
         return base
     if not reviewed:
         return base
+    # 题型白名单：模型返回非法题型时回退规则原题型；原题型也非法（如 unknown）再兜底 essay
+    ai_type = reviewed["type"]
+    if ai_type in QUESTION_TYPES:
+        final_type = ai_type
+    else:
+        fallback = raw["type"] if raw["type"] in QUESTION_TYPES else "essay"
+        logger.warning(
+            "AI 复检返回非法题型 %r，回退为 %r；题干：%s",
+            ai_type, fallback, (raw.get("content") or "")[:30],
+        )
+        final_type = fallback
     base.update({
-        "type": reviewed["type"],
+        "type": final_type,
         "content": reviewed["content"],
         "options": reviewed["options"],
         "analysis": reviewed["analysis"],
@@ -128,7 +140,7 @@ def _review_one(raw: dict) -> dict:
         "ai_fixed": 1,
     })
     # 客观题答案以源文件为准；主观题答案用模型提取的解答过程
-    if reviewed["type"] in ("calc", "essay", "blank"):
+    if final_type in SUBJECTIVE_TYPES:
         base["answer"] = reviewed["answer"]
     else:
         base["answer"] = raw["answer"]
