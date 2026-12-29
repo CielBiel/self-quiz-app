@@ -2199,7 +2199,11 @@ async function startPractice(mode, qtype, answerDir = null, resume = false, arra
       const byId = new Map(list.map(q => [q.id, q]));
       const ordered = p.order.map(id => byId.get(id)).filter(Boolean);
       if (ordered.length) {
-        list = ordered;
+        // 缓存里仍有效的题保留原顺序；当前列表中后补/恢复、但不在旧缓存里的题
+        // 按后端顺序补到末尾，避免题库补题后旧缓存把新题挡在练习列表外
+        const cachedIds = new Set(ordered.map(q => q.id));
+        const extra = list.filter(q => !cachedIds.has(q.id));
+        list = [...ordered, ...extra];
         state.idx = Math.min(Math.max(p.idx || 0, 0), list.length - 1);
         state.correctCount = p.correctCount || 0;
         state.wrongCount = p.wrongCount || 0;
@@ -3147,7 +3151,7 @@ async function toggleChop() {
 async function goSheet() {
   go("view-sheet");
   try {
-    const sheet = await api(`/api/decks/${state.deckId}/sheet`);
+    const sheet = await api(`/api/decks/${state.deckId}/sheet?mode=${encodeURIComponent(state.mode || "order")}`);
     document.getElementById("sheet-total").textContent = sheet.length;
     const grid = document.getElementById("sheet-grid");
     if (!grid) throw new Error("答题卡容器缺失");

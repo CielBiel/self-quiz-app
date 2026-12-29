@@ -1180,20 +1180,28 @@ def chop_question(question_id: int, current: dict = Depends(auth.require_auth)):
 
 
 @app.get("/api/decks/{deck_id}/sheet", dependencies=[Depends(auth.require_auth)])
-def answer_sheet(deck_id: int, current: dict = Depends(auth.require_auth)):
-    """答题卡：每题对错状态，用于成绩网格；记录按当前做题人隔离。"""
+def answer_sheet(deck_id: int, mode: str = "order", current: dict = Depends(auth.require_auth)):
+    """答题卡：每题对错状态，用于成绩网格；记录按当前做题人隔离。
+
+    与练习列表口径一致：顺序/随机主入口开启“已做题不显示”时，答题卡只列未做题；
+    错题/收藏/斩题等子集入口不排除已做题。
+    """
     conn = database.get_conn()
     if not _readable_deck(conn, deck_id, current["id"]):
         conn.close()
         raise HTTPException(status_code=404, detail="题库不存在")
-    rows = conn.execute(
-        """
+    hide_done = _effective_deck_setting(conn, deck_id, current["id"], "hide_done") == "1"
+    exclude_done = hide_done and mode in ("order", "random")
+    sql = """
         SELECT q.id, r.last_result
         FROM questions q LEFT JOIN records r ON r.question_id = q.id AND r.user_id = ?
-        WHERE q.deck_id = ? AND q.deleted_at IS NULL AND q.status='approved' ORDER BY q.order_no
-        """,
-        (current["id"], deck_id),
-    ).fetchall()
+        WHERE q.deck_id = ? AND q.deleted_at IS NULL AND q.status='approved'
+    """
+    params: list = [current["id"], deck_id]
+    if exclude_done:
+        sql += " AND COALESCE(r.times, 0) <= 0"
+    sql += " ORDER BY q.order_no"
+    rows = conn.execute(sql, params).fetchall()
     conn.close()
     return [{"id": r["id"], "last_result": r["last_result"]} for r in rows]
 
@@ -1427,6 +1435,23 @@ def empty_trash(current: dict = Depends(auth.require_auth)):
 # 题库练习设置：按题库独立保存；键白名单与缺省值
 DECK_SETTING_KEYS = {"auto_next", "shuffle_options", "sound", "wrong_remove_streak", "hide_done"}
 DECK_SETTING_DEFAULTS = {"auto_next": "1", "shuffle_options": "1", "sound": "0", "wrong_remove_streak": "3", "hide_done": "0"}
+
+
+def _effective_deck_setting(conn, deck_id: int, uid: int, key: str) -> str:
+    """读取某题库对当前用户生效的设置值：默认值 < 题库配置 < 个人覆盖。"""
+    value = DECK_SETTING_DEFAULTS.get(key)
+    row = conn.execute(
+        "SELECT value FROM deck_settings WHERE deck_id=? AND key=?", (deck_id, key)
+    ).fetchone()
+    if row:
+        value = row["value"]
+    row = conn.execute(
+        "SELECT value FROM user_deck_settings WHERE user_id=? AND deck_id=? AND key=?",
+        (uid, deck_id, key),
+    ).fetchone()
+    if row:
+        value = row["value"]
+    return value
 
 
 @app.get("/api/decks/{deck_id}/settings", dependencies=[Depends(auth.require_auth)])
