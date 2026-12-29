@@ -129,24 +129,26 @@ def _extract_judge_mark(text: str):
     return None, text
 
 
+# 主观题答案起始标记：题干与答案挤在同一段时，从这些标记处分界；
+# 独立成段的「参考答案：」由正文收集分支处理，不在此处切分。
+_RE_ESSAY_MARK_INLINE = re.compile(
+    r"(【开放性题目|教材原文依据|参考思路|参考答案|参考要点)"
+)
+
+
 def _split_essay_stem(text: str):
     """拆分简答/论述题干与参考答案段。
 
-    卷库常见格式：「(简答题, 10 分) 问句？ 参考答案要点…」或「题干。 参考答案…」。
-    论述题题干后常跟「【开放性题目…】」段，答案段从该标记开始。
+    按答案标记分界：只有当题干同段内嵌了「【开放性题目…】/教材原文依据/
+    参考思路/参考答案/参考要点」时，才从标记处把答案段切出；
+    否则整段保留为题干，不再按问号/句号把题干后半句（多句长题干、
+    “请结合…”祈使补语）误切进答案侧。
     返回 (题干, 答案段)；无答案段时答案为空串。
     """
     t = (text or "").strip()
-    # 论述题：开放性题目标记之后整段为参考答案
-    m_open = re.search(r"【开放性题目", t)
-    if m_open:
-        return t[:m_open.start()].strip(" ，、"), t[m_open.start():].strip()
-    m = re.search(r"[？?]", t)
+    m = _RE_ESSAY_MARK_INLINE.search(t)
     if m:
-        return t[:m.end()].strip(), t[m.end():].strip()
-    m = re.search(r"[。！!]", t)
-    if m and m.start() > 0:
-        return t[:m.end()].strip(), t[m.end():].strip()
+        return t[:m.start()].strip(" ，、"), t[m.start():].strip()
     return t, ""
 
 
