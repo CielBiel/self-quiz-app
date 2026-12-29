@@ -3148,27 +3148,23 @@ async function toggleChop() {
 }
 
 /* ================= 答题卡 ================= */
-async function goSheet() {
+function goSheet() {
   go("view-sheet");
-  try {
-    const sheet = await api(`/api/decks/${state.deckId}/sheet?mode=${encodeURIComponent(state.mode || "order")}`);
-    document.getElementById("sheet-total").textContent = sheet.length;
-    const grid = document.getElementById("sheet-grid");
-    if (!grid) throw new Error("答题卡容器缺失");
-    // 本轮作答记录：id 统一转字符串做键，避免数字/字符串键不一致导致匹配不上、格子不上色
-    const resultMap = {};
-    Object.keys(state.sessionResults || {}).forEach(k => { resultMap[String(k)] = state.sessionResults[k]; });
-    grid.innerHTML = sheet.map((s, i) => {
-      // 颜色只反映本轮作答：本轮答过的上色，其余回白；后端历史记录不在此叠加
-      const res = resultMap[String(s.id)];
-      const cls = res === "wrong" ? "bad" : res === "correct" ? "ok" : "";
-      return `<div class="cell" onclick="jumpToById(${s.id})"><div class="ball ${cls} ${s.id === currentQuestionId() ? "cur" : ""}"><span class="ball-num">${i + 1}</span></div></div>`;
-    }).join("");
-  } catch (e) {
-    console.error("答题卡加载失败：", e);
-    alert("答题卡加载失败：" + (e && e.message ? e.message : e));
-    goDeck();
-  }
+  // 答题卡范围与本轮练习列表严格一致：专项题型 / 判断对错 / 错题 / 收藏 / 斩题等子集入口，
+  // 只列出当前 state.questions 内的题，不再向后端取全量题库，避免出现范围外的多余题
+  const list = state.questions || [];
+  document.getElementById("sheet-total").textContent = list.length;
+  const grid = document.getElementById("sheet-grid");
+  if (!grid) return;
+  // 本轮作答记录：id 统一转字符串做键，避免数字/字符串键不一致导致匹配不上、格子不上色
+  const resultMap = {};
+  Object.keys(state.sessionResults || {}).forEach(k => { resultMap[String(k)] = state.sessionResults[k]; });
+  grid.innerHTML = list.map((q, i) => {
+    // 颜色只反映本轮作答：本轮答过的上色，其余回白；后端历史记录不在此叠加
+    const res = resultMap[String(q.id)];
+    const cls = res === "wrong" ? "bad" : res === "correct" ? "ok" : "";
+    return `<div class="cell" onclick="jumpToById(${q.id})"><div class="ball ${cls} ${q.id === currentQuestionId() ? "cur" : ""}"><span class="ball-num">${i + 1}</span></div></div>`;
+  }).join("");
 }
 
 /* 当前题 id（供答题卡高亮当前位置） */

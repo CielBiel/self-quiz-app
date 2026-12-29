@@ -1180,11 +1180,12 @@ def chop_question(question_id: int, current: dict = Depends(auth.require_auth)):
 
 
 @app.get("/api/decks/{deck_id}/sheet", dependencies=[Depends(auth.require_auth)])
-def answer_sheet(deck_id: int, mode: str = "order", current: dict = Depends(auth.require_auth)):
+def answer_sheet(deck_id: int, mode: str = "order", qtype: str = None, answer_dir: str = None, current: dict = Depends(auth.require_auth)):
     """答题卡：每题对错状态，用于成绩网格；记录按当前做题人隔离。
 
     与练习列表口径一致：顺序/随机主入口开启“已做题不显示”时，答题卡只列未做题；
-    错题/收藏/斩题等子集入口不排除已做题。
+    错题/收藏/斩题等子集入口不排除已做题。专项练习按题型(qtype)、判断方向(answer_dir)
+    再过滤，保证答题卡只覆盖本轮练习范围。
     """
     conn = database.get_conn()
     if not _readable_deck(conn, deck_id, current["id"]):
@@ -1200,6 +1201,13 @@ def answer_sheet(deck_id: int, mode: str = "order", current: dict = Depends(auth
     params: list = [current["id"], deck_id]
     if exclude_done:
         sql += " AND COALESCE(r.times, 0) <= 0"
+    if qtype:
+        sql += " AND q.type = ?"
+        params.append(qtype)
+    if answer_dir == "right":
+        sql += " AND q.type = 'judge' AND q.answer = '对'"
+    elif answer_dir == "wrong":
+        sql += " AND q.type = 'judge' AND q.answer = '错'"
     sql += " ORDER BY q.order_no"
     rows = conn.execute(sql, params).fetchall()
     conn.close()
