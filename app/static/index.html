@@ -774,6 +774,7 @@
         <div style="font-size:17px;font-weight:600;">待确认题</div>
         <button class="btn outline" style="margin-left:auto;width:auto;padding:8px 12px;font-size:13px;" onclick="detectSuspicious()">检测脏题</button>
         <button class="btn" style="width:auto;padding:8px 12px;font-size:13px;margin-left:8px;" onclick="acceptAllReview()">全部接受</button>
+        <button class="btn" style="width:auto;padding:8px 12px;font-size:13px;margin-left:8px;" onclick="rejectAllReview()">全部驳回</button>
       </div>
     </div>
     <div class="section">
@@ -3054,6 +3055,16 @@ async function acceptAllReview() {
   try {
     const qs = reviewFilterDeck ? `?deck_id=${reviewFilterDeck}` : "";
     await api(`/api/review/accept-all${qs}`, { method: "POST" });
+    loadReview();
+    refreshDecksAfterReview();
+  } catch (e) { alert("操作失败：" + e.message); }
+}
+
+async function rejectAllReview() {
+  if (!confirm("驳回后将删除当前全部待确认题（含选项与截图），不可恢复，确定吗？")) return;
+  try {
+    const qs = reviewFilterDeck ? `?deck_id=${reviewFilterDeck}` : "";
+    await api(`/api/review/reject-all${qs}`, { method: "POST" });
     loadReview();
     refreshDecksAfterReview();
   } catch (e) { alert("操作失败：" + e.message); }

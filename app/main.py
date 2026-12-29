@@ -533,6 +533,34 @@ def accept_all_pending(deck_id: int | None = None, current: dict = Depends(auth.
     return {"ok": True, "count": cur.rowcount}
 
 
+@app.post("/api/review/reject-all", dependencies=[Depends(auth.require_auth)])
+def reject_all_pending(deck_id: int | None = None, current: dict = Depends(auth.require_auth)):
+    """批量驳回：删除某题库（或全部）待确认题及其选项、导入截图，不可恢复。"""
+    conn = database.get_conn()
+    where = "deck_id IN (SELECT id FROM decks WHERE owner_id=?) AND status='pending' AND deleted_at IS NULL"
+    params: list = [current["id"]]
+    if deck_id:
+        where += " AND deck_id=?"
+        params.append(deck_id)
+    rows = conn.execute(
+        f"SELECT id, image_path FROM questions WHERE {where}", params,
+    ).fetchall()
+    ids = [r["id"] for r in rows]
+    image_paths = [r["image_path"] for r in rows]
+    if ids:
+        marks = ",".join("?" for _ in ids)
+        conn.execute(f"DELETE FROM options WHERE question_id IN ({marks})", ids)
+        cur = conn.execute(f"DELETE FROM questions WHERE id IN ({marks})", ids)
+        count = cur.rowcount
+    else:
+        count = 0
+    conn.commit()
+    conn.close()
+    for image_path in image_paths:
+        _delete_question_image(image_path)
+    return {"ok": True, "count": count}
+
+
 # 题干疑似行内选项残留（A. / B.、）
 _RE_INLINE_OPTION = re.compile(r"[A-H]\s*[.、．]\s*\S")
 # 题干只剩答案标记
