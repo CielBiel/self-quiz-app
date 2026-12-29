@@ -161,14 +161,13 @@ def _persist_review(qid: int, result: dict) -> None:
                 result["ai_fixed"], result["issue"], qid,
             ),
         )
-        # 用建议选项整体替换（判断题不写字母选项）
+        # 用建议选项整体替换；判断题也保留 A/B 选项记录（前端判断题不渲染字母选项）
         conn.execute("DELETE FROM options WHERE question_id=?", (qid,))
-        if result["type"] != "judge":
-            for opt in result["options"]:
-                conn.execute(
-                    "INSERT INTO options (question_id, label, text) VALUES (?, ?, ?)",
-                    (qid, opt["label"], opt["text"]),
-                )
+        for opt in result["options"]:
+            conn.execute(
+                "INSERT INTO options (question_id, label, text) VALUES (?, ?, ?)",
+                (qid, opt["label"], opt["text"]),
+            )
         conn.commit()
     except Exception as exc:
         logger.warning("回写复检结果失败 qid=%s：%s", qid, exc)
@@ -348,12 +347,12 @@ def import_files(files: list[dict], owner_id: int, deck_name: str | None = None,
         )
         question_id = cur_q.lastrowid
 
-        if raw["type"] != "judge":
-            for opt in raw["options"]:
-                conn.execute(
-                    "INSERT INTO options (question_id, label, text) VALUES (?, ?, ?)",
-                    (question_id, opt["label"], opt["text"]),
-                )
+        # 判断题也保留 A/B 选项记录（前端判断题不渲染字母选项，仅作信息留存）
+        for opt in raw["options"]:
+            conn.execute(
+                "INSERT INTO options (question_id, label, text) VALUES (?, ?, ?)",
+                (question_id, opt["label"], opt["text"]),
+            )
         existing_contents.add(raw["content"])
         # 未识别兜底、纯解答页条目不交 AI 复检，保留原图与标记等待人工补录/配对
         if issue not in ("unrecognized", "answer_only"):

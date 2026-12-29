@@ -124,14 +124,13 @@ def parse_workbook(file_path: str) -> Tuple[List[Dict], List[str]]:
             warnings.append(f"第{line_no}行题干为空，已跳过")
             continue
 
-        # 收集选项（仅收非空项）；判断题只存「对/错」答案，不收集字母选项
+        # 收集选项（仅收非空项）；判断题也保留 A/B 选项记录，答案仍按对/错归一
         options: List[Dict] = []
-        if qtype != "judge":
-            for label in sorted(cols["opt_cols"].keys()):
-                col_i = cols["opt_cols"][label]
-                text = cells[col_i] if col_i < len(cells) else ""
-                if text:
-                    options.append({"label": label, "text": text})
+        for label in sorted(cols["opt_cols"].keys()):
+            col_i = cols["opt_cols"][label]
+            text = cells[col_i] if col_i < len(cells) else ""
+            if text:
+                options.append({"label": label, "text": text})
 
         # 答案按题型归一
         answer = answer_raw

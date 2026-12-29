@@ -616,14 +616,13 @@ def backfill_suspicious(current: dict = Depends(auth.require_auth)):
                 json.dumps(raw["options"], ensure_ascii=False), raw["answer"], r["id"],
             ),
         )
-        # 用建议选项整体替换（判断题不写字母选项）
+        # 用建议选项整体替换；判断题也保留 A/B 选项记录（前端不渲染字母选项）
         conn.execute("DELETE FROM options WHERE question_id=?", (r["id"],))
-        if result["type"] != "judge":
-            for opt in result["options"]:
-                conn.execute(
-                    "INSERT INTO options (question_id, label, text) VALUES (?, ?, ?)",
-                    (r["id"], opt["label"], opt["text"]),
-                )
+        for opt in result["options"]:
+            conn.execute(
+                "INSERT INTO options (question_id, label, text) VALUES (?, ?, ?)",
+                (r["id"], opt["label"], opt["text"]),
+            )
         count += 1
     conn.commit()
     conn.close()
@@ -731,13 +730,12 @@ def ai_assistant_apply(body: AssistantApplyBody, current: dict = Depends(auth.re
              (qd.get("analysis") or "").strip(), order_row["m"] + 1),
         )
         qid = cur.lastrowid
-        if qtype != "judge":
-            for opt in qd.get("options", []) or []:
-                if isinstance(opt, dict) and opt.get("text"):
-                    conn.execute(
-                        "INSERT INTO options (question_id, label, text) VALUES (?, ?, ?)",
-                        (qid, str(opt.get("label", "")).strip() or "A", str(opt["text"]).strip()),
-                    )
+        for opt in qd.get("options", []) or []:
+            if isinstance(opt, dict) and opt.get("text"):
+                conn.execute(
+                    "INSERT INTO options (question_id, label, text) VALUES (?, ?, ?)",
+                    (qid, str(opt.get("label", "")).strip() or "A", str(opt["text"]).strip()),
+                )
         conn.commit()
         conn.close()
         return {"ok": True, "applied": "add", "id": qid}
@@ -784,13 +782,12 @@ def ai_assistant_apply(body: AssistantApplyBody, current: dict = Depends(auth.re
         (qtype, content, answer, analysis, qid),
     )
     conn.execute("DELETE FROM options WHERE question_id=?", (qid,))
-    if qtype != "judge":
-        for opt in qd.get("options", []) or []:
-            if isinstance(opt, dict) and opt.get("text"):
-                conn.execute(
-                    "INSERT INTO options (question_id, label, text) VALUES (?, ?, ?)",
-                    (qid, str(opt.get("label", "")).strip() or "A", str(opt["text"]).strip()),
-                )
+    for opt in qd.get("options", []) or []:
+        if isinstance(opt, dict) and opt.get("text"):
+            conn.execute(
+                "INSERT INTO options (question_id, label, text) VALUES (?, ?, ?)",
+                (qid, str(opt.get("label", "")).strip() or "A", str(opt["text"]).strip()),
+            )
     conn.commit()
     conn.close()
     return {"ok": True, "applied": "edit", "id": qid}
@@ -1017,14 +1014,13 @@ def update_question(question_id: int, body: QuestionEditBody, current: dict = De
         """,
         (body.type, body.content.strip(), answer, body.analysis.strip(), question_id),
     )
-    # 整体替换选项：先清旧选项，再写入新选项；判断题不写字母选项表
+    # 整体替换选项：先清旧选项，再写入新选项；判断题也保留 A/B 选项记录
     conn.execute("DELETE FROM options WHERE question_id=?", (question_id,))
-    if body.type != "judge":
-        for opt in body.options:
-            conn.execute(
-                "INSERT INTO options (question_id, label, text) VALUES (?, ?, ?)",
-                (question_id, opt.label.strip(), opt.text.strip()),
-            )
+    for opt in body.options:
+        conn.execute(
+            "INSERT INTO options (question_id, label, text) VALUES (?, ?, ?)",
+            (question_id, opt.label.strip(), opt.text.strip()),
+        )
     conn.commit()
     conn.close()
     return {"ok": True}
@@ -1088,13 +1084,12 @@ def add_question(deck_id: int, body: QuestionEditBody, current: dict = Depends(a
         (deck_id, body.type, content, answer, body.analysis.strip(), order_no + 1),
     )
     question_id = cur.lastrowid
-    # 判断题不写字母选项表（前端用对错按钮作答）
-    if body.type != "judge":
-        for opt in body.options:
-            conn.execute(
-                "INSERT INTO options (question_id, label, text) VALUES (?, ?, ?)",
-                (question_id, opt.label.strip(), opt.text.strip()),
-            )
+    # 判断题也保留 A/B 选项记录（前端判断题不渲染字母选项）
+    for opt in body.options:
+        conn.execute(
+            "INSERT INTO options (question_id, label, text) VALUES (?, ?, ?)",
+            (question_id, opt.label.strip(), opt.text.strip()),
+        )
     conn.commit()
     conn.close()
     return {"id": question_id}

@@ -32,6 +32,11 @@ RE_ESSAY_MARK = re.compile(r"^(参考答案|参考要点)\s*[：:]\s*$")
 RE_SECTION = re.compile(r"^[一二三四五六七八九十]+、\s*(.+)$")
 # 内嵌括号答案：（A）/（ABD）/（对）/（错）
 RE_BRACKET = re.compile(r"（\s*([A-H]{1,4}|对|错|正确|错误)\s*）")
+# 行内答案括号：（答案：B）/（答案：BD）/（答案：√）/(答案:B) / 【答案】B 内嵌于题干
+# 外层兼容全/半角括号与冒号；前缀必须带“答案”字样，与题干留空括号“（ ）”区分
+RE_INLINE_ANSWER = re.compile(
+    r"[（(]\s*(?:正确答案|【答案】|答案)\s*[：:]\s*([A-Ha-h√×✔✘✅❌✓对正确错误]+)\s*[）)]"
+)
 # 裸题型标题：整行就是 单选 / 多选题 / 判断 ……
 RE_PLAIN_TITLE = re.compile(r"^\s*(单选题?|多选题?|判断题?|简答题?|论述题?)\s*$")
 # 题型标注行：33. (论述题, 30 分) / (单选题) 等，括号内标明题型
@@ -132,6 +137,20 @@ def _extract_bracket(text: str):
     # 括号常是连接上下文的载体，整段删掉会让题干残缺（如“…称为（ ）”“（ ）表示了…”）。
     stem = RE_BRACKET.sub("（ ）", text).strip()
     return m.group(1), stem
+
+
+def _extract_inline_answer(text: str):
+    """提取题干行内答案括号：（答案：B）/（答案：BD）/（答案：√）。
+
+    返回 (答案原文, 整段标记移除后的题干)；无匹配或答案为空时 (None, 原文)。
+    答案标记是独立于题干留空括号“（ ）”的信息，整段移除、不回填空括号。
+    """
+    m = RE_INLINE_ANSWER.search(text)
+    if not m or not m.group(1).strip():
+        return None, text
+    raw = m.group(1).strip()
+    stem = RE_INLINE_ANSWER.sub("", text).strip()
+    return raw, stem
 
 
 def _strip_marks(text: str) -> str:
@@ -266,9 +285,8 @@ def parse_paragraphs(ps: List[str]) -> Tuple[List[Dict], List[str]]:
         # 4) 选项行（客观题收集；题型未定的题目也先收下，避免选项被漏）
         m_opt = RE_OPTION.match(line)
         if m_opt and current is not None and current["type"] not in SUBJECTIVE_TYPES:
-            # 判断题只存「对/错」答案，不收集 A/B 字母选项（前端用对错按钮作答）
-            if current["type"] == "judge":
-                continue
+            # 判断题也收下 A/B 选项（如 A．正确 / B．错误）保留源文件信息；
+            # 作答仍以后端归一的「对/错」为准，前端判断题不渲染字母选项。
             label = m_opt.group(1)
             text = _strip_marks(m_opt.group(2))
             is_correct = any(m in m_opt.group(2) for m in _RIGHT_MARKS)
@@ -311,7 +329,12 @@ def parse_paragraphs(ps: List[str]) -> Tuple[List[Dict], List[str]]:
             close_current()
             pending_split = False
             qnum = int(m_q.group(1))
-            raw_bracket, stem = _extract_bracket(m_q.group(2))
+            # 优先识别行内答案括号（答案：X）；识别不到再回退裸括号（A）
+            raw_inline, stem_inline = _extract_inline_answer(m_q.group(2))
+            if raw_inline:
+                raw_bracket, stem = raw_inline, stem_inline
+            else:
+                raw_bracket, stem = _extract_bracket(m_q.group(2))
             current = new_question(qtype, _clean_content(stem))
             current["_num"] = qnum
             # 内嵌括号答案兜底（文末集中答案串在收尾时覆盖）
@@ -369,9 +392,15 @@ def parse_paragraphs(ps: List[str]) -> Tuple[List[Dict], List[str]]:
                 current["_answered"] = True
             continue
 
-        # 8) 无编号题干段（格式二）：提取内嵌括号答案，保留空括号“（ ）”在原题干位置
-        mbr = RE_BRACKET.search(line)
-        stem = RE_BRACKET.sub("（ ）", line).strip()
+        # 8) 无编号题干段（格式二）：优先行内答案括号（答案：X），再回退裸括号（A）
+        inline_ans, stem_inline = _extract_inline_answer(line)
+        if inline_ans:
+            raw_ans = inline_ans
+            stem = stem_inline
+            mbr = True
+        else:
+            mbr = RE_BRACKET.search(line)
+            stem = RE_BRACKET.sub("（ ）", line).strip()
         stem = re.sub(r"\s{2,}", " ", stem)
 
         if current is not None and not current.get("_has_options"):
