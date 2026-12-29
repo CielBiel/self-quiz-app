@@ -12,6 +12,7 @@ import socket
 import tempfile
 import logging
 import time
+import threading
 from pathlib import Path
 
 from fastapi import FastAPI, Depends, HTTPException, UploadFile, File, Form
@@ -134,6 +135,17 @@ def on_startup():
     auth.init_default_admin()
     UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     _print_access_urls()
+    # 启动即清一次超期回收站条目，并起后台线程周期清理，不依赖用户打开回收站
+    try:
+        conn = database.get_conn()
+        try:
+            _purge_expired_all(conn)
+            conn.commit()
+        finally:
+            conn.close()
+    except Exception:
+        logging.exception("启动清理回收站失败")
+    threading.Thread(target=_trash_purge_loop, daemon=True).start()
 
 
 # ---------- 数据模型 ----------
@@ -855,7 +867,7 @@ def save_deck_order(body: DeckOrderBody, current: dict = Depends(auth.require_au
 
 @app.delete("/api/decks/{deck_id}", dependencies=[Depends(auth.require_auth)])
 def delete_deck(deck_id: int, current: dict = Depends(auth.require_auth)):
-    """软删除整套题库：进入回收站，14 天内可恢复，超期或彻底删除才物理清除。"""
+    """软删除整套题库：进入回收站，3 天内可恢复，超期或彻底删除才物理清除。"""
     conn = database.get_conn()
     deck = _owned_deck(conn, deck_id, current["id"])
     if not deck:
@@ -1056,7 +1068,7 @@ def update_question(question_id: int, body: QuestionEditBody, current: dict = De
 
 @app.delete("/api/questions/{question_id}", dependencies=[Depends(auth.require_auth)])
 def delete_question(question_id: int, current: dict = Depends(auth.require_auth)):
-    """软删除单道题：进入回收站，14 天内可恢复，超期或彻底删除才物理清除。"""
+    """软删除单道题：进入回收站，3 天内可恢复，超期或彻底删除才物理清除。"""
     conn = database.get_conn()
     q = _owned_question(conn, question_id, current["id"])
     if not q:
@@ -1274,8 +1286,9 @@ def reset_deck(deck_id: int, user_id: int):
     return answer_service.reset_deck_records(deck_id, user_id)
 
 
-# ---------- 回收站（软删除：题库与单题，14 天内可恢复） ----------
-TRASH_DAYS = 14  # 回收站保留天数，超期自动物理清除
+# ---------- 回收站（软删除：题库与单题，3 天内可恢复） ----------
+TRASH_DAYS = 3  # 回收站保留天数，超期自动物理清除
+TRASH_PURGE_INTERVAL_HOURS = 6  # 后台自动清理超期条目的间隔（小时）
 
 
 def _trash_expired_clause() -> str:
@@ -1283,23 +1296,42 @@ def _trash_expired_clause() -> str:
     return f"datetime('now','localtime','-{TRASH_DAYS} days')"
 
 
+def _purge_expired_all(conn):
+    """全局物理清除超过保留期的回收站条目；题库删除级联其题目/选项/记录。"""
+    expired = _trash_expired_clause()
+    conn.execute(
+        f"""
+        DELETE FROM decks WHERE deleted_at IS NOT NULL
+        AND deleted_at < {expired}
+        """
+    )
+    conn.execute(
+        f"""
+        DELETE FROM questions WHERE deleted_at IS NOT NULL
+        AND deleted_at < {expired}
+        AND deck_id IN (SELECT id FROM decks WHERE deleted_at IS NULL)
+        """
+    )
+
+
 def _purge_expired(conn, uid: int):
-    """物理清除当前用户超过保留期的回收站条目；题库删除级联其题目/记录。"""
-    conn.execute(
-        f"""
-        DELETE FROM decks WHERE owner_id=? AND deleted_at IS NOT NULL
-        AND deleted_at < {_trash_expired_clause()}
-        """,
-        (uid,),
-    )
-    conn.execute(
-        f"""
-        DELETE FROM questions WHERE deck_id IN (SELECT id FROM decks WHERE owner_id=?)
-        AND deleted_at IS NOT NULL
-        AND deleted_at < {_trash_expired_clause()}
-        """,
-        (uid,),
-    )
+    """按当前用户清理超期条目（保留原签名，内部走全局清理）。"""
+    _purge_expired_all(conn)
+
+
+def _trash_purge_loop():
+    """后台守护线程：启动后先清一次，之后每隔固定间隔清理超期回收站条目。"""
+    while True:
+        try:
+            conn = database.get_conn()
+            try:
+                _purge_expired_all(conn)
+                conn.commit()
+            finally:
+                conn.close()
+        except Exception:
+            logging.exception("回收站定时清理失败")
+        time.sleep(TRASH_PURGE_INTERVAL_HOURS * 3600)
 
 
 def _owned_trash_deck(conn, deck_id: int, uid: int):

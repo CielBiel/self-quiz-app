@@ -749,7 +749,7 @@
     </div>
   </div>
 
-  <!-- ===== 回收站（误删题库/题目，14 天内可找回） ===== -->
+  <!-- ===== 回收站（误删题库/题目，3 天内可找回） ===== -->
   <div class="view" id="view-trash">
     <div class="topbar" style="background:var(--card);color:var(--text);">
       <div class="row">
@@ -1858,7 +1858,7 @@ async function saveDeckOrder() {
 async function deleteDeck(deckId) {
   const card = document.querySelector(`.qb-card[data-id="${deckId}"]`);
   const name = card ? card.dataset.name : "该题库";
-  if (!confirm(`确定删除整套题库《${name}》吗？\n删除后将移入回收站，14 天内可找回。`)) return;
+  if (!confirm(`确定删除整套题库《${name}》吗？\n删除后将移入回收站，3 天内可找回。`)) return;
   try {
     await api(`/api/decks/${deckId}`, { method: "DELETE" });
     await refreshDecksInEdit();  // 删除后留在编辑态，可继续拖拽/删除
@@ -2780,7 +2780,7 @@ async function saveEdit() {
 
 async function deleteCurrent() {
   if (!state.isOwner) { alert("仅题库主人可删除"); return; }
-  if (!confirm("确定删除这道题吗？删除后将移入回收站，14 天内可找回。")) return;
+  if (!confirm("确定删除这道题吗？删除后将移入回收站，3 天内可找回。")) return;
   await api(`/api/questions/${editState.id}`, { method: "DELETE" });
   state.questions.splice(state.idx, 1);
   if (state.questions.length === 0) { goSheet(); return; }
