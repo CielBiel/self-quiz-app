@@ -45,6 +45,10 @@ RE_TYPE_TAG = re.compile(r"[（(]\s*(单选题?|多选题?|判断题?|简答题?
 RE_ORDINAL = re.compile(r"^[一二三四五六七八九十]+(?:[，,、][一二三四五六七八九十]+)*$")
 # 题号 + 括号题型标签：1.(单选题, 2分) 题干… / 2.(多选题) 题干…
 RE_NUM_TAG_Q = re.compile(r"^\d+\s*[.．]\s*[（(]\s*(单选题?|多选题?|判断题?|简答题?|论述题?)\s*[,，]?[^)）]*[)）]\s*(.+)$")
+# 无题号括号题型标签 + 题干同段：(判断题, 1 分) 题干… / (单选题, 2 分) 题干…
+RE_TAG_INLINE = re.compile(
+    r"^\s*[（(]\s*(单选题?|多选题?|判断题?|简答题?|论述题?|填空题?|计算题?)\s*[,，]?[^)）]*[)）]\s*(.+)$"
+)
 # 客观题答案行：正确答案：C / 答案：AB / 【答案】对 / 答案：对
 RE_ANSWER_ANY = re.compile(r"^(?:正确答案|答案|【答案】)\s*[：:]?\s*(.+?)\s*$")
 # 前言 / 说明段开头（不是题目）
@@ -55,11 +59,11 @@ RE_STEM_OPT_PREFIX = re.compile(r"^[A-H]\s*[.、．]\s*\S")
 # 中文序号题干（论述卷库：一. / 二. / 三、 …）；答案段“第一，”为逗号，不会误匹配
 RE_CN_QUESTION = re.compile(r"^([一二三四五六七八九十]+)[.．、]\s*(.+)$")
 # 判断题干句尾对错标记（✔️ 含变体选择符 U+FE0F，一并兼容）
-RE_JUDGE_RIGHT = re.compile(r"[✔✅✓√]\ufe0f?\s*$")
-RE_JUDGE_WRONG = re.compile(r"[❎❌✘✗×]\s*$")
+RE_JUDGE_RIGHT = re.compile(r"[✔✅✓√☑]\ufe0f?\s*$")
+RE_JUDGE_WRONG = re.compile(r"[❎❌✘✗×✕]\s*$")
 # 选项内出现的对错符号（兼容旧版 👌 与常见对勾/叉号）
-_RIGHT_MARKS = ["👌", "✔", "✅", "✓", "√"]
-_WRONG_MARKS = ["❎", "❌", "✘", "✗", "×"]
+_RIGHT_MARKS = ["👌", "✔", "✅", "✓", "√", "☑"]
+_WRONG_MARKS = ["❎", "❌", "✘", "✗", "×", "✕"]
 
 
 def _section_type(title: str) -> str:
@@ -123,6 +127,53 @@ def _extract_judge_mark(text: str):
     if RE_JUDGE_RIGHT.search(t):
         return "对", RE_JUDGE_RIGHT.sub("", t).strip()
     return None, text
+
+
+def _split_essay_stem(text: str):
+    """拆分简答/论述题干与参考答案段。
+
+    卷库常见格式：「(简答题, 10 分) 问句？ 参考答案要点…」或「题干。 参考答案…」。
+    论述题题干后常跟「【开放性题目…】」段，答案段从该标记开始。
+    返回 (题干, 答案段)；无答案段时答案为空串。
+    """
+    t = (text or "").strip()
+    # 论述题：开放性题目标记之后整段为参考答案
+    m_open = re.search(r"【开放性题目", t)
+    if m_open:
+        return t[:m_open.start()].strip(" ，、"), t[m_open.start():].strip()
+    m = re.search(r"[？?]", t)
+    if m:
+        return t[:m.end()].strip(), t[m.end():].strip()
+    m = re.search(r"[。！!]", t)
+    if m and m.start() > 0:
+        return t[:m.end()].strip(), t[m.end():].strip()
+    return t, ""
+
+
+def _apply_bracket_answer(q: Dict, stem_raw: str) -> str:
+    """客观题题干内嵌括号 / 行内答案回填到题目，返回清洗后的题干。
+
+    与编号题干分支同一口径：优先「（答案：X）」，回退裸括号「（A）」；
+    判断题括号答案归一为对/错，多选字母升序逗号拼接，单选取大写字母。
+    """
+    raw_inline, stem_inline = _extract_inline_answer(stem_raw)
+    if raw_inline:
+        raw, stem = raw_inline, stem_inline
+    else:
+        raw, stem = _extract_bracket(stem_raw)
+    if raw:
+        if q["type"] == "judge":
+            if not q["answer"]:
+                ans, note = _split_judge(raw)
+                q["answer"] = ans
+                if note:
+                    q["analysis"] = note
+        elif q["type"] == "multi":
+            q["answer"] = ",".join(sorted(set(raw.upper())))
+        else:
+            q["answer"] = raw.strip().upper()
+        q["_answered"] = True
+    return stem
 
 
 def _extract_bracket(text: str):
@@ -210,7 +261,7 @@ def parse_paragraphs(ps: List[str]) -> Tuple[List[Dict], List[str]]:
         current = None
 
     def new_question(qtype, content):
-        """新建题目字典，并对判断题提取题干句尾对错标记。"""
+        """新建题目字典，并对判断题提取题干句尾对错标记；主观题拆分题干与答案段。"""
         q = {"type": qtype, "content": content, "options": [], "answer": "",
              "analysis": "", "_in_answer": False, "_answered": False}
         if qtype == "judge":
@@ -218,6 +269,11 @@ def parse_paragraphs(ps: List[str]) -> Tuple[List[Dict], List[str]]:
             q["content"] = stem
             if mark:
                 q["answer"] = mark
+        elif qtype in SUBJECTIVE_TYPES:
+            stem, ans = _split_essay_stem(q["content"])
+            q["content"] = stem
+            if ans:
+                q["answer"] = ans
         return q
 
     while i < n:
@@ -246,9 +302,20 @@ def parse_paragraphs(ps: List[str]) -> Tuple[List[Dict], List[str]]:
             current = new_question(qtype, _clean_content(m_numtag.group(2)))
             continue
 
+        # 2.5.0) 无题号括号题型标签 + 题干同段：(判断题, 1 分) 题干…
+        m_tag_inline = RE_TAG_INLINE.match(line)
+        if m_tag_inline:
+            close_current()
+            qtype = _section_type(m_tag_inline.group(1))
+            current = new_question(qtype, _clean_content(m_tag_inline.group(2)))
+            if current["type"] in OPTION_TYPES:
+                stem = _apply_bracket_answer(current, m_tag_inline.group(2))
+                current["content"] = _clean_content(stem)
+            continue
+
         # 2.5.1) 仅括号题型标签（无题号、无题干）：切题型后跳过
         m_tag = RE_TYPE_TAG.search(line)
-        if m_tag and not RE_QUESTION.match(line):
+        if m_tag and not RE_QUESTION.match(line) and not RE_TAG_INLINE.match(line):
             close_current()
             qtype = _section_type(m_tag.group(1))
             continue
@@ -416,8 +483,13 @@ def parse_paragraphs(ps: List[str]) -> Tuple[List[Dict], List[str]]:
             pending_split = False
             current = new_question(qtype, stem)
 
-        if mbr:
+        if inline_ans:
+            raw_ans = inline_ans
+        elif mbr:
             raw_ans = mbr.group(1)
+        else:
+            raw_ans = None
+        if raw_ans:
             if current["type"] == "judge":
                 # 题干句尾标记已填答案时不被括号答案覆盖
                 if not current["answer"]:
