@@ -243,6 +243,7 @@
   .quiz-tabs{display:flex;gap:8px;padding:14px 16px 0;}
   .quiz-tabs .tab{padding:6px 14px;border-radius:10px;font-size:13px;color:var(--sub);background:var(--soft);}
   .quiz-tabs .tab.on{background:var(--primary);color:#fff;}
+  .quiz-session-label{margin-left:auto;padding:6px 12px;border-radius:10px;font-size:12px;color:var(--sub);background:var(--soft);white-space:nowrap;}
   .q-type{display:inline-block;background:var(--primary);color:#fff;font-size:12px;border-radius:6px;padding:2px 8px;margin-right:8px;}
   .q-no{font-weight:600;margin-right:2px;}  /* 题干前的题号序号（考试宝同款：序号、题干） */
   .question{padding:18px 16px;font-size:18px;line-height:1.7;}
@@ -620,6 +621,7 @@
         <div class="quiz-tabs" style="padding:0;">
           <div class="tab on" data-vm="answer" onclick="switchTab('answer')">答题</div><div class="tab" data-vm="review" onclick="switchTab('review')">背题</div>
         </div>
+        <div class="quiz-session-label" id="quiz-session-label"></div>
       </div>
     </div>
 
@@ -1372,6 +1374,7 @@ const state = {
   fontSize: "md",      // 字号：sm 小号 / md 标准 / lg 大号
   qtype: null,     // 当前练习限定的题型（错题分组 / 专项练习进入时使用）
   answerDir: null, // 判断题专项方向：right 答案为对 / wrong 答案为错 / null 不限
+  sessionLabel: "", // 答题页头部胶囊显示的本轮练习名称（来源 / 分组 / 题型）
   categoryMode: "order", // 专项练习顶部选择的练习模式：order 顺序 / random 随机
   stats: null,     // 错题/收藏数量统计
   sessionResults: {},  // 本轮作答覆盖层：{题目id: 'correct'|'wrong'}，仅用于答题卡本轮上色，不写后端
@@ -1382,6 +1385,8 @@ const state = {
 };
 
 const TYPE_LABEL = { single: "单选", multi: "多选", judge: "判断", blank: "填空", calc: "计算", essay: "问答" };
+// 头部胶囊用的完整题型名称
+const TYPE_LABEL_FULL = { single: "单选题", multi: "多选题", judge: "判断题", blank: "填空题", calc: "计算题", essay: "问答题" };
 // 主观题（简答/问答、填空、计算）：不自动判分，仅对照参考答案
 const SUBJECTIVE_TYPES = ["essay", "blank", "calc"];
 
@@ -2143,10 +2148,32 @@ function defaultRecord() {
 }
 
 /* ================= 开始练习 ================= */
+/* 计算答题页头部胶囊显示的本轮练习名称：来源 / 分组 / 题型 */
+function computeSessionLabel() {
+  const t = state.qtype;
+  if (state.mode === "wrong") {
+    return t ? `易错题·${TYPE_LABEL_FULL[t] || t}` : "易错题";
+  }
+  if (state.mode === "chop") return "斩题";
+  if (state.mode === "favorite") return "收藏题";
+  if (state.answerDir === "right") return "判断（正确）";
+  if (state.answerDir === "wrong") return "判断（错误）";
+  if (t) return TYPE_LABEL_FULL[t] || t;
+  return MODE_LABEL[state.mode] || "";
+}
+/* 把本轮练习名称写入答题页头部胶囊 */
+function applySessionLabel() {
+  const el = document.getElementById("quiz-session-label");
+  if (!el) return;
+  el.textContent = state.sessionLabel || "";
+  el.style.display = state.sessionLabel ? "" : "none";
+}
+
 async function startPractice(mode, qtype, answerDir = null, resume = false, arrange = null) {
   state.mode = mode;
   state.qtype = qtype || null;
   state.answerDir = answerDir || null;
+  state.sessionLabel = computeSessionLabel();
   // source 决定后端取哪子集（顺序/错题/收藏/斩题）；random 是排列方式而非来源
   const source = mode === "random" ? "order" : mode;
   state.arrange = arrange || (mode === "random" ? "random" : "order");
@@ -2198,6 +2225,7 @@ async function startPractice(mode, qtype, answerDir = null, resume = false, arra
   state.answered = false;
   state.questions = list;
   syncTabs();
+  applySessionLabel();
   if (list.length === 0) { alert(hideDoneActive ? "暂无未做题目" : "当前分类下暂无题目"); return; }
   renderQuestion();
   go("view-quiz");
