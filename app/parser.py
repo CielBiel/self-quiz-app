@@ -30,6 +30,10 @@ RE_ANSWER = re.compile(r"^【答案】\s*(.+?)\s*$")
 RE_ESSAY_MARK = re.compile(r"^(参考答案|参考要点)\s*[：:]\s*$")
 # 分节标题：一、二、三……
 RE_SECTION = re.compile(r"^[一二三四五六七八九十]+、\s*(.+)$")
+# 部分/项目标题：第一部分 … / 项目一 …（行内需含题型词才切题型）
+RE_PART_TITLE = re.compile(r"^(?:第[一二三四五六七八九十0-9]+部分|项目[一二三四五六七八九十0-9]+)\b")
+# 区间分组汇总串：1—5：D D D B（起号—止号：空格分隔的一串答案）
+RE_RANGE_ANSWER = re.compile(r"(\d+)\s*[—–\-～~]\s*(\d+)\s*[：:]\s*([A-Ha-h对错正确错误\s√×✔✘✅❌✓]+)")
 # 内嵌括号答案：（A）/（ABD）/（对）/（错）
 RE_BRACKET = re.compile(r"（\s*([A-H]{1,4}|对|错|正确|错误)\s*）")
 # 行内答案括号：（答案：B）/（答案：BD）/（答案：√）/(答案:B) / 【答案】B 内嵌于题干
@@ -81,6 +85,32 @@ def _section_type(title: str) -> str:
     if "简答" in title or "问答" in title or "论述" in title:
         return "essay"
     return "unknown"
+
+
+_OBJECTIVE_ANSWER_CHARS = set("ABCDEFGH对错正确错误√×✔✘✅❌✓")
+
+
+def _looks_objective_answer(raw: str) -> bool:
+    """答案是否为客观题答案（字母 A-H 或对错/对错符号）；纯文字答案归主观题。"""
+    t = re.sub(r"[、,，\s]", "", (raw or "").strip())
+    return bool(t) and all(ch in _OBJECTIVE_ANSWER_CHARS for ch in t)
+
+
+def _infer_objective_type(raw: str) -> str:
+    """按答案推断题型：对错符号/对错文字判判断，字母≥2 判多选，否则单选。"""
+    t = (raw or "").strip()
+    if _has_judge_mark(t):
+        return "judge"
+    letters = [ch for ch in t.upper() if ch in "ABCDEFGH"]
+    return "multi" if len(letters) >= 2 else "single"
+
+
+def _has_judge_mark(raw: str) -> bool:
+    """答案是否含对错符号或对错词（判断题标记），可带括号解释。"""
+    t = raw or ""
+    return any(ch in t for ch in "√✔✓✅×✘✗❌❎") or any(
+        w in t for w in ("对", "错", "正确", "错误")
+    )
 
 
 # 判断题“对”一方的符号 / 文字取值
@@ -288,6 +318,14 @@ def parse_paragraphs(ps: List[str]) -> Tuple[List[Dict], List[str]]:
         m_sec = RE_SECTION.match(line)
         if m_sec and ("题" in line or "选择" in line or "判断" in line or "简答" in line or "论述" in line):
             qtype = _section_type(m_sec.group(1))
+            in_answer_block = False
+            continue
+        # 1.1) 部分/项目标题：新章节开始，退出答案块；行内含题型词时按词切题型
+        m_part = RE_PART_TITLE.match(line)
+        if m_part:
+            in_answer_block = False
+            if _section_type(line) != "unknown":
+                qtype = _section_type(line)
             continue
 
         # 2) 裸题型标题 → 切换题型（格式二首行）
@@ -335,17 +373,21 @@ def parse_paragraphs(ps: List[str]) -> Tuple[List[Dict], List[str]]:
             current["_in_answer"] = True
             continue
 
-        # 3.5) “参考答案”独立标题行：客观题卷库进入文末集中答案块，
+        # 3.5) “参考答案/答案速查”独立标题行：客观题卷库进入文末集中答案块，
         #      后续片段按题号回填答案（优先级高于题干括号与选项 √）。
-        if line in ("参考答案", "参考要点") or RE_ESSAY_MARK.match(line):
+        if line in ("参考答案", "参考要点", "答案速查", "答案速查表") or RE_ESSAY_MARK.match(line):
             close_current()
             in_answer_block = True
             continue
 
-        # 3.6) 文末集中答案串：一行内含 ≥2 个“题号+答案”片段（1.D 2.C…）。
+        # 3.6) 文末集中答案串：一行内含 ≥2 个“题号+答案”片段，或区间分组串（1—5：D D D…）。
         #      解析片段存入 answer_key，该行本身不作为题目。
         num_answers = RE_NUM_ANSWER.findall(line)
-        if in_answer_block or len(num_answers) >= 2:
+        range_answers = RE_RANGE_ANSWER.findall(line)
+        if in_answer_block or range_answers or len(num_answers) >= 2:
+            for start, _end, letters in range_answers:
+                for idx, lt in enumerate(letters.split()):
+                    answer_key[int(start) + idx] = lt
             for num, raw in num_answers:
                 answer_key[int(num)] = raw
             in_answer_block = True
@@ -431,23 +473,33 @@ def parse_paragraphs(ps: List[str]) -> Tuple[List[Dict], List[str]]:
 
         # 6) 旧格式独立答案行（正确答案：/ 答案：/ 【答案】）
         m_ans = RE_ANSWER_ANY.match(line)
-        if m_ans and current is not None and current["type"] in OBJECTIVE_TYPES:
+        if m_ans and current is not None:
             raw = m_ans.group(1)
             # 串行块的答案实际属于拆分前的第一题，回填到前一题
             target = items[-1] if pending_split else current
             pending_split = False
-            if target["type"] == "judge":
+            # 判断题答案：对错符号/对错词（可带括号解释），优先识别
+            if _has_judge_mark(raw):
+                if target["type"] == "unknown":
+                    target["type"] = "judge"
                 ans, note = _split_judge(raw)
                 target["answer"] = ans
                 if note:
                     target["analysis"] = (target.get("analysis", "") + "\n" + note).strip()
-            elif target["type"] == "multi":
-                # 多选答案如 ACD → 拆成字母列表，入库时用逗号分隔；字母统一大写
-                target["answer"] = ",".join(sorted(set(raw.upper())))
-            else:
-                target["answer"] = raw.strip().upper()
-            target["_answered"] = True
-            continue
+                target["_answered"] = True
+                continue
+            # 字母客观答案（字母/对错符号）；纯文字答案留给主观题答案分支
+            if _looks_objective_answer(raw):
+                # 题型未定（unknown）时，按客观答案反推单选/多选
+                if target["type"] == "unknown":
+                    target["type"] = _infer_objective_type(raw)
+                if target["type"] == "multi":
+                    # 多选答案如 ACD → 拆成字母列表，入库时用逗号分隔；字母统一大写
+                    target["answer"] = ",".join(sorted(set(raw.upper())))
+                else:
+                    target["answer"] = raw.strip().upper()
+                target["_answered"] = True
+                continue
 
         # 7) 主观题答案正文：题干之后的普通段落一律归入参考答案
         #    （兼容有「参考答案：」标记和无标记两种卷库；主观题没有选项，题干段后即答案段）
@@ -518,7 +570,8 @@ def parse_paragraphs(ps: List[str]) -> Tuple[List[Dict], List[str]]:
 
     for it in items:
         num = it.get("_num")
-        if num is not None and num in answer_key:
+        # 汇总串只兜底正文缺失的答案，不覆盖正文已带的答案（避免跨项目题号串号）
+        if num is not None and num in answer_key and not it["answer"]:
             _apply_answer(it, answer_key[num])
 
     # 题型推断：仍为 unknown 但已收下选项的客观题，按答案字母个数判定单选/多选
