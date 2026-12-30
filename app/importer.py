@@ -31,6 +31,58 @@ _RE_STEM_OPT = re.compile(r"^[A-H]\s*[.、．]\s*\S")
 # 题干只剩答案标记（题目正文与选项丢失）
 _RE_ONLY_ANSWER = re.compile(r"^\s*(?:正确答案|答案|【答案】)\s*[：:]?\s*[A-H对错正确错误]?\s*$")
 
+# 判断题答案标记与对错词
+_JUDGE_MARKS = "√✔✓✅×✘✗❌❎"
+_JUDGE_WORDS = ("对", "错", "正确", "错误")
+# 填空空位：连续下划线、全角下划线、空括号占位
+_BLANK_SLOT = re.compile(r"_{2,}|＿{2,}|（\s{1,}）|\(\s{1,}\)")
+# 计算题信号词
+_CALC_KEYWORDS = ("计算", "求", "列式", "Δ", "温差", "质量分数", "摩尔", "流量", "回收率", "偏差", "换算")
+# 数值+单位（出现在答案里视为计算结果）
+_CALC_UNIT = re.compile(r"\d+(?:\.\d+)?\s*(?:℃|°C|kg|g/L|mg/L|mol/L|%|mL|L|Pa|kPa|MPa|nm|mm|g|mol)")
+
+
+def _has_judge_answer(answer: str) -> bool:
+    """答案是否为判断题标记（对错符号或对错词）。"""
+    a = answer or ""
+    return any(c in a for c in _JUDGE_MARKS) or any(w in a for w in _JUDGE_WORDS)
+
+
+def _looks_calc(content: str, answer: str) -> bool:
+    """是否为计算题：题干带计算信号词，或题干与答案都含数值+单位。"""
+    if any(k in content for k in _CALC_KEYWORDS):
+        return True
+    return bool(_CALC_UNIT.search(answer or "")) and bool(_CALC_UNIT.search(content or ""))
+
+
+def _coerce_type(raw: dict) -> str:
+    """入库出口题型兜底：合法题型原样保留；unknown/空/非法题型按信号归类。
+
+    归类顺序：
+    - 有选项 → 客观题：答案对错标记→判断；答案字母≥2→多选；否则单选；
+    - 无选项 → 主观题：带填空空位→填空 blank；带计算信号→计算 calc；其余简答/论述 essay。
+    兜底成客观题但仍缺答案时，保持题型，由待确认队列人工补答案。
+    """
+    t = (raw.get("type") or "").strip()
+    if t in QUESTION_TYPES:
+        return t
+    content = (raw.get("content") or "").strip()
+    options = raw.get("options") or []
+    answer = (raw.get("answer") or "").strip()
+
+    if options:
+        if _has_judge_answer(answer):
+            return "judge"
+        letters = [ch for ch in answer.upper() if ch in "ABCDEFGH"]
+        return "multi" if len(letters) >= 2 else "single"
+
+    if _BLANK_SLOT.search(content):
+        return "blank"
+    if _looks_calc(content, answer):
+        return "calc"
+    return "essay"
+
+
 
 def _needs_review(raw: dict) -> bool:
     """规则解析是否存疑：仅存疑题才交 AI 兜底规整，规则正常的题 AI 不动。"""
@@ -322,6 +374,9 @@ def import_files(files: list[dict], owner_id: int, deck_name: str | None = None,
             "raw_text": it.get("raw_text", "") or "",
             "issue": issue,
         }
+        # 入库出口题型兜底：unknown/非法题型按信号归类，orig_type 留存原始题型便于追溯
+        raw["orig_type"] = it["type"]
+        raw["type"] = _coerce_type(raw)
         if not raw["content"]:
             skipped += 1
             continue
@@ -342,7 +397,7 @@ def import_files(files: list[dict], owner_id: int, deck_name: str | None = None,
             (
                 deck_id, raw["type"], raw["content"], raw["answer"], raw["analysis"],
                 order_no, 0, issue, image_rel,
-                raw["type"], raw["content"], orig_options, raw["answer"],
+                raw["orig_type"], raw["content"], orig_options, raw["answer"],
             ),
         )
         question_id = cur_q.lastrowid
