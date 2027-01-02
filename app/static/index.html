@@ -394,7 +394,11 @@
   .blank-box{padding:0 16px;}
   .blank-box input{width:100%;height:48px;border:1.5px solid var(--line);border-radius:12px;padding:0 14px;font-size:15px;background:var(--card);}
   .blank-fill{color:var(--green);font-weight:600;text-decoration:underline;text-underline-offset:3px;}
-  .blank-slot{color:var(--sub);letter-spacing:1px;}
+  .blank-slot{color:var(--sub);letter-spacing:1px;white-space:nowrap;border-radius:6px;padding:0 2px;}
+  .blank-slot .blank-no{color:var(--sub);font-size:12px;margin-right:2px;}
+  .blank-slot.active{background:var(--primary-soft);outline:1px solid var(--primary);}
+  .blank-slot.active .blank-no{color:var(--primary);}
+  .blank-slot.active .blank-line{color:var(--primary);font-weight:600;}
   .content-preview{margin-top:10px;padding:10px 12px;background:var(--soft);border-radius:10px;line-height:2;font-size:15px;color:var(--text);}
   .content-preview:empty{display:none;}
   .edit-slot{white-space:nowrap;border-radius:6px;padding:0 2px;}
@@ -2301,10 +2305,11 @@ function renderQuestion() {
   const ans = state.answers[q.id];  // 本轮已作答记录，存在则恢复结果并锁定
   state.answered = !!ans;
   state.picked = [];
+  quizActiveBlank = -1;
 
   const qSrc = q.thumb_path || q.image_path;
   const qImg = qSrc ? `<img class="q-img" src="${qSrc}" alt="题目原图" loading="lazy" onclick="window.open('${q.image_path || qSrc}')">` : "";
-  const qContentHtml = q.type === "blank" ? blankContentHtml(q.content, splitBlanks(q.answer), false) : q.content;
+  const qContentHtml = q.type === "blank" ? blankContentHtml(q.content, splitBlanks(q.answer), false, quizActiveBlank) : q.content;
   document.getElementById("q-content").innerHTML =
     `<span class="q-type">${TYPE_LABEL[q.type] || "未知"}</span><span class="q-no">${state.idx + 1}、</span>${qContentHtml}${qImg}`;
 
@@ -2659,10 +2664,12 @@ function alignBlanks(blanks, n) {
   while (arr.length < n) arr.push("");
   return arr;
 }
-// 多空答案行 HTML（prefix 区分 edit / add 两套回调）；序号标在题干预览区，框内不再重复
+// 多空答案行 HTML（prefix 区分 edit / add 两套回调）；多空框前标①②③，与题干空位一一对应
 function blankRowsHtml(blanks, prefix) {
+  const n = blanks.length;
   const rows = blanks.map((v, i) => `
     <div class="opt-edit">
+      ${n > 1 ? `<div class="lab">${CIRCLED[i] || (i + 1)}</div>` : ""}
       <input type="text" value="${escapeAttr(v)}" placeholder="第${i + 1}空答案"
         onfocus="${prefix}FocusBlank(${i})" onblur="${prefix}BlurBlank()"
         oninput="${prefix}Blank(${i}, this.value)">
@@ -2674,6 +2681,7 @@ function blankRowsHtml(blanks, prefix) {
 // 题干预览：空位标 ①②③；聚焦当前空时序号消失并高亮；已填答案显示在空位处
 function blankPreviewHtml(content, blanks, active) {
   const parts = (content || "").split(BLANK_SLOT_RE);
+  const n = parts.length - 1;  // 空位总数，>1 时才标序号
   let html = escapeHtml(parts[0] || "");
   for (let i = 1; i < parts.length; i++) {
     const idx = i - 1;
@@ -2687,7 +2695,8 @@ function blankPreviewHtml(content, blanks, active) {
       cls += " filled";
       inner = `<span class="slot-line">${escapeHtml(val)}</span>`;
     } else {
-      inner = `<span class="slot-no">${CIRCLED[idx] || (idx + 1)}</span><span class="slot-line">____</span>`;
+      const no = n > 1 ? `<span class="slot-no">${CIRCLED[idx] || (idx + 1)}</span>` : "";
+      inner = `${no}<span class="slot-line">____</span>`;
     }
     html += `<span class="${cls}">${inner}</span>`;
     html += escapeHtml(parts[i] || "");
@@ -2704,23 +2713,28 @@ function renderBlankPreview(state, previewId) {
   el.style.display = "block";
 }
 
-// 题干按空位渲染：filled=true 在下划线处回填绿色答案，否则保留下划线空位
-function blankContentHtml(content, answers, filled) {
+// 题干按空位渲染：filled=true 在下划线处回填绿色答案，否则保留下划线空位；多空在空位前标①②③，单空不标
+function blankContentHtml(content, answers, filled, active) {
   answers = answers || [];
+  if (active === undefined) active = -1;
   const parts = (content || "").split(BLANK_SLOT_RE);
+  const n = parts.length - 1;  // 空位总数，>1 时才标序号
   let html = escapeHtml(parts[0] || "");
   for (let i = 1; i < parts.length; i++) {
-    if (filled && answers[i - 1]) {
-      html += `<span class="blank-fill">${escapeHtml(answers[i - 1])}</span>`;
+    const idx = i - 1;
+    if (filled && answers[idx]) {
+      html += `<span class="blank-fill">${escapeHtml(answers[idx])}</span>`;
     } else {
-      html += `<span class="blank-slot">____</span>`;
+      const isActive = idx === active;
+      const no = n > 1 ? `<span class="blank-no">${CIRCLED[idx] || (idx + 1)}</span>` : "";
+      html += `<span class="blank-slot${isActive ? " active" : ""}" data-blank="${idx}">${no}<span class="blank-line">____</span></span>`;
     }
     html += escapeHtml(parts[i] || "");
   }
   return html;
 }
 
-// 做题端：按空位数量生成多空输入框（主观题不判分，仅对照答案）
+// 做题端：按空位数量生成多空输入框（主观题不判分，仅对照答案）；多空框前标①②③，聚焦时高亮题干对应空位
 function renderBlankInputs(q) {
   const slots = countBlankSlots(q.content);
   const ans = splitBlanks(q.answer);
@@ -2728,13 +2742,24 @@ function renderBlankInputs(q) {
   const box = document.getElementById("blank-inputs");
   let rows = "";
   for (let i = 0; i < n; i++) {
+    const lab = n > 1 ? `<div class="lab">${CIRCLED[i] || (i + 1)}</div>` : "";
     rows += `
       <div class="opt-edit">
-        <div class="lab">${CIRCLED[i] || (i + 1)}</div>
-        <input type="text" id="blank-input-${i}" placeholder="第${i + 1}空答案">
+        ${lab}
+        <input type="text" id="blank-input-${i}" placeholder="第${i + 1}空答案"
+          onfocus="setActiveBlank(${i})" onblur="setActiveBlank(-1)">
       </div>`;
   }
   box.innerHTML = rows;
+}
+
+// 做题端：当前聚焦的空位序号，联动高亮题干对应空位
+let quizActiveBlank = -1;
+function setActiveBlank(i) {
+  quizActiveBlank = i;
+  document.querySelectorAll("#q-content [data-blank]").forEach(el => {
+    el.classList.toggle("active", Number(el.dataset.blank) === i);
+  });
 }
 
 function openEdit() {
