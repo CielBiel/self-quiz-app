@@ -395,6 +395,14 @@
   .blank-box input{width:100%;height:48px;border:1.5px solid var(--line);border-radius:12px;padding:0 14px;font-size:15px;background:var(--card);}
   .blank-fill{color:var(--green);font-weight:600;text-decoration:underline;text-underline-offset:3px;}
   .blank-slot{color:var(--sub);letter-spacing:1px;}
+  .content-preview{margin-top:10px;padding:10px 12px;background:var(--soft);border-radius:10px;line-height:2;font-size:15px;color:var(--text);}
+  .content-preview:empty{display:none;}
+  .edit-slot{white-space:nowrap;border-radius:6px;padding:0 2px;}
+  .edit-slot .slot-no{color:var(--sub);font-size:12px;margin-right:2px;}
+  .edit-slot .slot-line{color:var(--sub);letter-spacing:1px;}
+  .edit-slot.filled .slot-line{color:var(--text);font-weight:600;text-decoration:underline;text-underline-offset:3px;}
+  .edit-slot.active{background:var(--primary-soft);outline:1px solid var(--primary);}
+  .edit-slot.active .slot-line{color:var(--primary);font-weight:600;}
 
   /* ===== 模拟考试 ===== */
   .exam-summary{display:flex;gap:12px;padding:16px;}
@@ -845,6 +853,7 @@
     <div class="edit-field">
       <label>题干</label>
       <textarea id="edit-content" placeholder="请输入题干" oninput="editContentInput()"></textarea>
+      <div id="edit-content-preview" class="content-preview" style="display:none;"></div>
     </div>
 
     <div class="edit-field" id="edit-options-field">
@@ -1159,6 +1168,7 @@
     <div class="edit-field">
       <label>题干</label>
       <textarea id="add-content" placeholder="请输入题干" oninput="addContentInput()"></textarea>
+      <div id="add-content-preview" class="content-preview" style="display:none;"></div>
     </div>
     <div class="edit-field" id="add-options-field">
       <label>选项</label>
@@ -2625,7 +2635,7 @@ function showBlankAnswer() {
 }
 
 /* ================= 题目编辑 ================= */
-const editState = { id: null, source: "quiz", type: "single", content: "", answer: "", analysis: "", options: [], blanks: [] };
+const editState = { id: null, source: "quiz", type: "single", content: "", answer: "", analysis: "", options: [], blanks: [], activeBlank: -1 };
 const TYPE_OPTIONS = [["single", "单选"], ["multi", "多选"], ["judge", "判断"], ["blank", "填空"], ["calc", "计算"], ["essay", "问答"]];
 const VALID_EDIT_TYPES = TYPE_OPTIONS.map(([v]) => v);
 
@@ -2649,15 +2659,49 @@ function alignBlanks(blanks, n) {
   while (arr.length < n) arr.push("");
   return arr;
 }
-// 多空答案行 HTML（prefix 区分 edit / add 两套回调）；标号①②③仅用于框内对应，不写入题干
+// 多空答案行 HTML（prefix 区分 edit / add 两套回调）；序号标在题干预览区，框内不再重复
 function blankRowsHtml(blanks, prefix) {
   const rows = blanks.map((v, i) => `
     <div class="opt-edit">
-      <div class="lab">${CIRCLED[i] || (i + 1)}</div>
-      <input type="text" value="${escapeAttr(v)}" placeholder="第${i + 1}空答案" oninput="${prefix}Blank(${i}, this.value)">
+      <input type="text" value="${escapeAttr(v)}" placeholder="第${i + 1}空答案"
+        onfocus="${prefix}FocusBlank(${i})" onblur="${prefix}BlurBlank()"
+        oninput="${prefix}Blank(${i}, this.value)">
       <button class="del" onclick="${prefix}RemoveBlank(${i})">✕</button>
     </div>`).join("");
   return rows + `<button class="add-opt" onclick="${prefix}AddBlank()">＋ 添加空</button>`;
+}
+
+// 题干预览：空位标 ①②③；聚焦当前空时序号消失并高亮；已填答案显示在空位处
+function blankPreviewHtml(content, blanks, active) {
+  const parts = (content || "").split(BLANK_SLOT_RE);
+  let html = escapeHtml(parts[0] || "");
+  for (let i = 1; i < parts.length; i++) {
+    const idx = i - 1;
+    const val = (blanks[idx] || "").trim();
+    const isActive = idx === active;
+    let cls = "edit-slot", inner;
+    if (isActive) {
+      cls += " active";
+      inner = `<span class="slot-line">${val ? escapeHtml(val) : "____"}</span>`;
+    } else if (val) {
+      cls += " filled";
+      inner = `<span class="slot-line">${escapeHtml(val)}</span>`;
+    } else {
+      inner = `<span class="slot-no">${CIRCLED[idx] || (idx + 1)}</span><span class="slot-line">____</span>`;
+    }
+    html += `<span class="${cls}">${inner}</span>`;
+    html += escapeHtml(parts[i] || "");
+  }
+  return html;
+}
+
+// 刷新题干预览区：仅填空题型显示，其余题型隐藏
+function renderBlankPreview(state, previewId) {
+  const el = document.getElementById(previewId);
+  if (!el) return;
+  if (state.type !== "blank") { el.style.display = "none"; el.innerHTML = ""; return; }
+  el.innerHTML = blankPreviewHtml(state.content, state.blanks, state.activeBlank);
+  el.style.display = "block";
 }
 
 // 题干按空位渲染：filled=true 在下划线处回填绿色答案，否则保留下划线空位
@@ -2704,6 +2748,7 @@ function openEdit() {
   editState.analysis = q.analysis || "";
   editState.options = q.options.map(o => ({ label: o.label, text: o.text }));
   editState.blanks = q.type === "blank" ? alignBlanks(splitBlanks(q.answer), countBlankSlots(q.content)) : [];
+  editState.activeBlank = -1;
   document.getElementById("edit-delete-btn").style.display = "";
   renderEditForm();
   go("view-edit");
@@ -2721,6 +2766,7 @@ function openReviewEdit(id) {
   editState.analysis = it.analysis || "";
   editState.options = (it.options || []).map(o => ({ label: o.label, text: o.text }));
   editState.blanks = it.type === "blank" ? alignBlanks(splitBlanks(it.answer), countBlankSlots(it.content)) : [];
+  editState.activeBlank = -1;
   document.getElementById("edit-delete-btn").style.display = "none";
   renderEditForm();
   go("view-edit");
@@ -2749,6 +2795,7 @@ function renderEditForm() {
     (editState.type === "single" || editState.type === "multi") ? "block" : "none";
 
   renderAnswerEditor();
+  renderBlankPreview(editState, "edit-content-preview");
 }
 
 function renderAnswerEditor() {
@@ -2757,6 +2804,7 @@ function renderAnswerEditor() {
   if (editState.type === "blank") {
     editState.blanks = alignBlanks(editState.blanks, countBlankSlots(editState.content));
     box.innerHTML = blankRowsHtml(editState.blanks, "edit");
+    renderBlankPreview(editState, "edit-content-preview");
     return;
   }
   if (SUBJECTIVE_TYPES.includes(editState.type)) {
@@ -2787,6 +2835,7 @@ function switchType(t) {
   editState.type = t;
   if (t === "blank") {
     editState.blanks = alignBlanks(editState.blanks, countBlankSlots(editState.content));
+    editState.activeBlank = -1;
   }
   renderEditForm();
 }
@@ -2801,6 +2850,8 @@ function editContentInput() {
 }
 
 function editBlank(i, val) { editState.blanks[i] = val; }
+function editFocusBlank(i) { editState.activeBlank = i; renderBlankPreview(editState, "edit-content-preview"); }
+function editBlurBlank() { editState.activeBlank = -1; renderBlankPreview(editState, "edit-content-preview"); }
 function editAddBlank() {
   editState.content = document.getElementById("edit-content").value;
   editState.blanks.push("");
@@ -4467,7 +4518,7 @@ async function createDeck() {
 }
 
 /* ================= 手动录题 ================= */
-const addState = { type: "single", content: "", answer: "", analysis: "", options: [], blanks: [] };
+const addState = { type: "single", content: "", answer: "", analysis: "", options: [], blanks: [], activeBlank: -1 };
 
 function goAddQuestion() {
   if (!state.deckId) { alert("请先选择题库"); return; }
@@ -4481,6 +4532,7 @@ function backFromAddQuestion() { goDeck(); }
 function resetAddState() {
   addState.type = "single"; addState.content = ""; addState.answer = "";
   addState.analysis = ""; addState.options = []; addState.blanks = [];
+  addState.activeBlank = -1;
 }
 
 function renderAddForm() {
@@ -4503,6 +4555,7 @@ function renderAddForm() {
   }
   document.getElementById("add-options-field").style.display = hasOptions ? "block" : "none";
   renderAddAnswer();
+  renderBlankPreview(addState, "add-content-preview");
 }
 
 function renderAddAnswer() {
@@ -4511,6 +4564,7 @@ function renderAddAnswer() {
   if (addState.type === "blank") {
     addState.blanks = alignBlanks(addState.blanks, countBlankSlots(addState.content));
     box.innerHTML = blankRowsHtml(addState.blanks, "add");
+    renderBlankPreview(addState, "add-content-preview");
     return;
   }
   // 主观题（问答/填空/计算）：答案为参考答案文本
@@ -4542,6 +4596,7 @@ function switchAddType(t) {
   addState.type = t;
   if (t === "blank") {
     addState.blanks = alignBlanks(addState.blanks, countBlankSlots(addState.content));
+    addState.activeBlank = -1;
   }
   renderAddForm();
 }
@@ -4556,6 +4611,8 @@ function addContentInput() {
 }
 
 function addBlank(i, val) { addState.blanks[i] = val; }
+function addFocusBlank(i) { addState.activeBlank = i; renderBlankPreview(addState, "add-content-preview"); }
+function addBlurBlank() { addState.activeBlank = -1; renderBlankPreview(addState, "add-content-preview"); }
 function addAddBlank() {
   addState.content = document.getElementById("add-content").value;
   addState.blanks.push("");
