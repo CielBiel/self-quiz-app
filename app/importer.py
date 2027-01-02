@@ -62,13 +62,19 @@ def _coerce_type(raw: dict) -> str:
     - 有选项 → 客观题：答案对错标记→判断；答案字母≥2→多选；否则单选；
     - 无选项 → 主观题：带填空空位→填空 blank；带计算信号→计算 calc；其余简答/论述 essay。
     兜底成客观题但仍缺答案时，保持题型，由待确认队列人工补答案。
+
+    出口保护：判断题若没有选项、答案却是整句长段中文，说明是主观题被误判成
+    判断，纠正为 essay，避免简答/案例/配对题落成对错按钮。
     """
     t = (raw.get("type") or "").strip()
-    if t in QUESTION_TYPES:
-        return t
     content = (raw.get("content") or "").strip()
     options = raw.get("options") or []
     answer = (raw.get("answer") or "").strip()
+
+    if t in QUESTION_TYPES:
+        if t == "judge" and not options and len(answer) > 6 and re.search(r"[一-鿿]", answer):
+            return "essay"
+        return t
 
     if options:
         if _has_judge_answer(answer):

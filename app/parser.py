@@ -36,10 +36,13 @@ RE_PART_TITLE = re.compile(r"^(?:第[一二三四五六七八九十0-9]+部分|�
 RE_RANGE_ANSWER = re.compile(r"(\d+)\s*[—–\-～~]\s*(\d+)\s*[：:]\s*([A-Ha-h对错正确错误\s√×✔✘✅❌✓]+)")
 # 内嵌括号答案：（A）/（ABD）/（对）/（错）
 RE_BRACKET = re.compile(r"（\s*([A-H]{1,4}|对|错|正确|错误)\s*）")
-# 行内答案括号：（答案：B）/（答案：BD）/（答案：√）/(答案:B) / 【答案】B 内嵌于题干
+# 行内答案括号：（答案：B）/（答案：BD）/（答案：A、B）/（答案：√）/（答案：× 错误）
 # 外层兼容全/半角括号与冒号；前缀必须带“答案”字样，与题干留空括号“（ ）”区分
+# 多选字母支持顿号/逗号/空格分隔；对错标记可带“正确/错误”解释
 RE_INLINE_ANSWER = re.compile(
-    r"[（(]\s*(?:正确答案|【答案】|答案)\s*[：:]\s*([A-Ha-h√×✔✘✅❌✓对正确错误]+)\s*[）)]"
+    r"[（(]\s*(?:正确答案|【答案】|答案)\s*[：:]\s*"
+    r"([A-Ha-h](?:\s*[、,，\s]\s*[A-Ha-h])*|[√✔✓✅×✘✗❌❎]\s*(?:正确|错误|对|错)?|正确|错误|对|错)"
+    r"\s*[）)]"
 )
 # 裸题型标题：整行就是 单选 / 多选题 / 判断 ……
 RE_PLAIN_TITLE = re.compile(r"^\s*(单选题?|多选题?|判断题?|简答题?|论述题?)\s*$")
@@ -56,12 +59,16 @@ RE_TAG_INLINE = re.compile(
 # 客观题答案行：正确答案：C / 答案：AB / 【答案】对 / 答案：对
 RE_ANSWER_ANY = re.compile(r"^(?:正确答案|答案|【答案】)\s*[：:]?\s*(.+?)\s*$")
 # 前言 / 说明段开头（不是题目）
-RE_PREFACE = re.compile(r"^(?:说明|备注|注|导语|前言|编者按|提示)\s*[：:]")
+RE_PREFACE = re.compile(r"^(?:说明|备注|注|导语|前言|编者按|提示|附|速记)\s*[：:]")
 # 题干以选项标号开头（选项没拆出来，串行进了题干）
 RE_STEM_OPT_PREFIX = re.compile(r"^[A-H]\s*[.、．]\s*\S")
 
 # 中文序号题干（论述卷库：一. / 二. / 三、 …）；答案段“第一，”为逗号，不会误匹配
 RE_CN_QUESTION = re.compile(r"^([一二三四五六七八九十]+)[.．、]\s*(.+)$")
+# 案例小标题：案例 1：… / 案例2：…（同一大题下的独立小题）
+RE_CASE_TITLE = re.compile(r"^案例\s*\d+\s*[：:]\s*(.+)$")
+# 答案分点开头：答：/ ①②③ / 1）等
+_RE_ANSWER_ITEM = re.compile(r"^(?:答|解|参考答案|参考要点)\s*[：:]|[①②③④⑤⑥⑦⑧⑨⑩]|^\d+\s*[）.、]")
 # 判断题干句尾对错标记（✔️ 含变体选择符 U+FE0F，一并兼容）
 RE_JUDGE_RIGHT = re.compile(r"[✔✅✓√☑]\ufe0f?\s*$")
 RE_JUDGE_WRONG = re.compile(r"[❎❌✘✗×✕]\s*$")
@@ -76,8 +83,11 @@ def _section_type(title: str) -> str:
         return "multi"
     if "单项" in title or "单选" in title or "选择" in title:
         return "single"
-    if "判断" in title:
+    # 仅明确的「判断题」节判判断；“事故等级判断 / 案例判断”等主观语境不归判断
+    if "判断题" in title or title.strip() == "判断":
         return "judge"
+    if "判断" in title:
+        return "essay"
     if "填空" in title:
         return "blank"
     if "计算" in title:
@@ -106,11 +116,25 @@ def _infer_objective_type(raw: str) -> str:
 
 
 def _has_judge_mark(raw: str) -> bool:
-    """答案是否含对错符号或对错词（判断题标记），可带括号解释。"""
-    t = raw or ""
+    """答案是否为判断题标记（对错符号或对错词，可带括号解释）。
+
+    长段文字答案（主观阐述）不算判断题标记，避免简答/案例答案里出现
+    “正确/错误/对/错”字样时被误判成判断。
+    """
+    t = (raw or "").strip()
+    if not t:
+        return False
+    head = re.sub(r"[（(].*?[）)]", "", t).strip()
+    if len(head) > 4:
+        return False
     return any(ch in t for ch in "√✔✓✅×✘✗❌❎") or any(
         w in t for w in ("对", "错", "正确", "错误")
     )
+
+
+def _answer_letters(raw: str) -> str:
+    """从多选答案串中提取 A-H 字母，去重升序、逗号拼接（过滤顿号/汉字/空格）。"""
+    return ",".join(sorted({c for c in (raw or "").upper() if c in "ABCDEFGH"}))
 
 
 # 判断题“对”一方的符号 / 文字取值
@@ -201,7 +225,7 @@ def _apply_bracket_answer(q: Dict, stem_raw: str) -> str:
                 if note:
                     q["analysis"] = note
         elif q["type"] == "multi":
-            q["answer"] = ",".join(sorted(set(raw.upper())))
+            q["answer"] = _answer_letters(raw)
         else:
             q["answer"] = raw.strip().upper()
         q["_answered"] = True
@@ -314,10 +338,13 @@ def parse_paragraphs(ps: List[str]) -> Tuple[List[Dict], List[str]]:
         if not line:
             continue
 
-        # 1) 分节标题 → 切换题型
+        # 1) 分节标题 → 关闭上一题并切换题型；标题本身不建题
         m_sec = RE_SECTION.match(line)
-        if m_sec and ("题" in line or "选择" in line or "判断" in line or "简答" in line or "论述" in line):
-            qtype = _section_type(m_sec.group(1))
+        if m_sec:
+            close_current()
+            sec_type = _section_type(m_sec.group(1))
+            if sec_type != "unknown":
+                qtype = sec_type
             in_answer_block = False
             continue
         # 1.1) 部分/项目标题：新章节开始，退出答案块；行内含题型词时按词切题型
@@ -424,6 +451,16 @@ def parse_paragraphs(ps: List[str]) -> Tuple[List[Dict], List[str]]:
             current["_has_options"] = True
             continue
 
+        # 4.5) 案例小标题（案例 1：…）→ 关闭上一题新建，标题作为题干开头；
+        #      紧随的设问段先补进题干，遇到答案分点再转入参考答案
+        m_case = RE_CASE_TITLE.match(line)
+        if m_case:
+            close_current()
+            pending_split = False
+            current = new_question(qtype, _clean_content(m_case.group(1)))
+            current["_stem_pending"] = True
+            continue
+
         # 5) 编号题干 → 关闭上一题新建；主观题下的编号段是答案分点，归入参考答案。
         #    简答题干以问号结尾，据此与答案分点（编号+冒号/陈述）区分。
         m_q = RE_QUESTION.match(line)
@@ -457,7 +494,7 @@ def parse_paragraphs(ps: List[str]) -> Tuple[List[Dict], List[str]]:
                         if note:
                             current["analysis"] = note
                 elif current["type"] == "multi":
-                    current["answer"] = ",".join(sorted(set(raw_bracket.upper())))
+                    current["answer"] = _answer_letters(raw_bracket)
                 else:
                     current["answer"] = raw_bracket.upper()
                 current["_answered"] = True
@@ -478,28 +515,30 @@ def parse_paragraphs(ps: List[str]) -> Tuple[List[Dict], List[str]]:
             # 串行块的答案实际属于拆分前的第一题，回填到前一题
             target = items[-1] if pending_split else current
             pending_split = False
-            # 判断题答案：对错符号/对错词（可带括号解释），优先识别
-            if _has_judge_mark(raw):
-                if target["type"] == "unknown":
-                    target["type"] = "judge"
-                ans, note = _split_judge(raw)
-                target["answer"] = ans
-                if note:
-                    target["analysis"] = (target.get("analysis", "") + "\n" + note).strip()
-                target["_answered"] = True
-                continue
-            # 字母客观答案（字母/对错符号）；纯文字答案留给主观题答案分支
-            if _looks_objective_answer(raw):
-                # 题型未定（unknown）时，按客观答案反推单选/多选
-                if target["type"] == "unknown":
-                    target["type"] = _infer_objective_type(raw)
-                if target["type"] == "multi":
-                    # 多选答案如 ACD → 拆成字母列表，入库时用逗号分隔；字母统一大写
-                    target["answer"] = ",".join(sorted(set(raw.upper())))
-                else:
-                    target["answer"] = raw.strip().upper()
-                target["_answered"] = True
-                continue
+            # 主观题答案不做客观/judge 推断，落到下面主观题答案分支收集
+            if target["type"] not in SUBJECTIVE_TYPES:
+                # 判断题答案：对错符号/对错词（可带括号解释），优先识别
+                if _has_judge_mark(raw):
+                    if target["type"] == "unknown":
+                        target["type"] = "judge"
+                    ans, note = _split_judge(raw)
+                    target["answer"] = ans
+                    if note:
+                        target["analysis"] = (target.get("analysis", "") + "\n" + note).strip()
+                    target["_answered"] = True
+                    continue
+                # 字母客观答案（字母/对错符号）；纯文字答案留给主观题答案分支
+                if _looks_objective_answer(raw):
+                    # 题型未定（unknown）时，按客观答案反推单选/多选
+                    if target["type"] == "unknown":
+                        target["type"] = _infer_objective_type(raw)
+                    if target["type"] == "multi":
+                        # 多选答案如 ACD → 拆成字母列表，入库时用逗号分隔；字母统一大写
+                        target["answer"] = _answer_letters(raw)
+                    else:
+                        target["answer"] = raw.strip().upper()
+                    target["_answered"] = True
+                    continue
 
         # 7) 主观题答案正文：题干之后的普通段落一律归入参考答案
         #    （兼容有「参考答案：」标记和无标记两种卷库；主观题没有选项，题干段后即答案段）
@@ -508,6 +547,12 @@ def parse_paragraphs(ps: List[str]) -> Tuple[List[Dict], List[str]]:
             seg = re.sub(r"^(答|解|参考答案|参考要点)\s*[：:]\s*", "", seg).strip()
             # 去掉答案尾部孤立的作答次数噪声，如「……要求。4次」
             seg = re.sub(r"[。！？!?]\s*\d+\s*次\s*$", "。", seg).strip()
+            # 案例题标题后的设问段：尚未出现答案分点前，先补进题干
+            if current.get("_stem_pending") and not _RE_ANSWER_ITEM.match(line):
+                if not _is_noise_line(seg):
+                    current["content"] = (current["content"] + " " + seg).strip()
+                current["_stem_pending"] = False
+                continue
             if not _is_noise_line(seg):
                 current["answer"] = (current["answer"] + "\n" + seg).strip()
                 current["_answered"] = True
@@ -552,7 +597,7 @@ def parse_paragraphs(ps: List[str]) -> Tuple[List[Dict], List[str]]:
                     if note:
                         current["analysis"] = note
             elif current["type"] == "multi":
-                current["answer"] = ",".join(sorted(set(raw_ans.upper())))
+                current["answer"] = _answer_letters(raw_ans)
             else:
                 current["answer"] = raw_ans.strip().upper()
         continue
@@ -564,7 +609,7 @@ def parse_paragraphs(ps: List[str]) -> Tuple[List[Dict], List[str]]:
         if it["type"] == "judge":
             it["answer"] = _normalize_judge(raw)
         elif it["type"] == "multi":
-            it["answer"] = ",".join(sorted(set(raw.upper())))
+            it["answer"] = _answer_letters(raw)
         else:
             it["answer"] = raw.upper()
 
@@ -610,5 +655,6 @@ def parse_paragraphs(ps: List[str]) -> Tuple[List[Dict], List[str]]:
         it.pop("_has_options", None)
         it.pop("_num", None)
         it.pop("_answered", None)
+        it.pop("_stem_pending", None)
 
     return items, warnings
