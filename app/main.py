@@ -21,7 +21,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import database, auth, answer_service, importer, llm_service
+from . import database, auth, answer_service, importer, llm_service, blank_slots
 from .quiz_types import QUESTION_TYPES, OPTION_TYPES
 
 # 日志输出到 stderr（systemd 采集进 journalctl），便于排查 AI 复检失败原因
@@ -1048,11 +1048,17 @@ def update_question(question_id: int, body: QuestionEditBody, current: dict = De
     elif body.type == "single":
         answer = "".join(ch.upper() for ch in answer if ch.isalpha())
 
+    content = body.content.strip()
+    if body.type == "blank":
+        # 规整题干空位为标准下划线，括号抽出答案仅在答案为空时补入
+        content, extracted = blank_slots.normalize_blank_stem(content)
+        answer = blank_slots.resolve_blank_answer(answer, extracted)
+
     conn.execute(
         """
         UPDATE questions SET type=?, content=?, answer=?, analysis=?, updated_at=datetime('now','localtime') WHERE id=?
         """,
-        (body.type, body.content.strip(), answer, body.analysis.strip(), question_id),
+        (body.type, content, answer, body.analysis.strip(), question_id),
     )
     # 整体替换选项：先清旧选项，再写入新选项；判断题也保留 A/B 选项记录
     conn.execute("DELETE FROM options WHERE question_id=?", (question_id,))
@@ -1109,6 +1115,11 @@ def add_question(deck_id: int, body: QuestionEditBody, current: dict = Depends(a
     if body.type == "judge" and answer not in ("对", "错"):
         conn.close()
         raise HTTPException(status_code=400, detail="判断题答案须为 对/错")
+
+    if body.type == "blank":
+        # 规整题干空位为标准下划线，括号抽出答案仅在答案为空时补入
+        content, extracted = blank_slots.normalize_blank_stem(content)
+        answer = blank_slots.resolve_blank_answer(answer, extracted)
 
     order_row = conn.execute(
         "SELECT COALESCE(MAX(order_no), 0) AS max_no FROM questions WHERE deck_id = ? AND deleted_at IS NULL",

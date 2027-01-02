@@ -17,7 +17,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import database, parser, excel_parser, llm_service
+from . import database, parser, excel_parser, llm_service, blank_slots
 from .quiz_types import QUESTION_TYPES, SUBJECTIVE_TYPES, OPTION_TYPES
 
 logger = logging.getLogger("importer")
@@ -370,9 +370,12 @@ def import_files(files: list[dict], owner_id: int, deck_name: str | None = None,
     pending_items: list = []
 
     for it, image_rel, issue in grouped:
+        orig_content = it["content"]
+        # 先规整题干空位（方括号/空括号/顿号/汉字间空格 → ____），抽出候选答案
+        stem, extracted = blank_slots.normalize_blank_stem(orig_content)
         raw = {
             "type": it["type"],
-            "content": it["content"],
+            "content": stem,
             "options": it["options"],
             "answer": it["answer"],
             "analysis": it.get("analysis", "") or "",
@@ -383,6 +386,11 @@ def import_files(files: list[dict], owner_id: int, deck_name: str | None = None,
         # 入库出口题型兜底：unknown/非法题型按信号归类，orig_type 留存原始题型便于追溯
         raw["orig_type"] = it["type"]
         raw["type"] = _coerce_type(raw)
+        # 仅填空题采用规整后的题干与抽取答案；非填空还原原文，避免误伤
+        if raw["type"] == "blank":
+            raw["answer"] = blank_slots.resolve_blank_answer(raw["answer"], extracted)
+        else:
+            raw["content"] = orig_content
         if not raw["content"]:
             skipped += 1
             continue

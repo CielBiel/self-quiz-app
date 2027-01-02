@@ -2644,11 +2644,29 @@ const editState = { id: null, source: "quiz", type: "single", content: "", answe
 const TYPE_OPTIONS = [["single", "单选"], ["multi", "多选"], ["judge", "判断"], ["blank", "填空"], ["calc", "计算"], ["essay", "问答"]];
 const VALID_EDIT_TYPES = TYPE_OPTIONS.map(([v]) => v);
 
-/* ===== 填空题：题干下划线空位 ____，答案按空顺序用中文分号“；”拼接 ===== */
+/* ===== 填空题：题干空位统一规整为 ____，答案按空顺序用中文分号“；”拼接 ===== */
 const CIRCLED = ["①", "②", "③", "④", "⑤", "⑥", "⑦", "⑧", "⑨", "⑩"];
-// 题干空位：连续下划线（≥2 个）视为一个空位
-const BLANK_SLOT_RE = /_{2,}/g;
-function countBlankSlots(content) { return (content.match(BLANK_SLOT_RE) || []).length; }
+// 空位记号：方括号包答案、空括号、连续顿号、汉字间空格、连续下划线；与后端 blank_slots 同口径
+const BRACKET_ANS_RE = /[\[［]\s*([^\[\]［］\n]{1,12}?)\s*[\]］]/g;
+const EMPTY_PAREN_RE = /[（(]\s*[）)]/g;
+const DOUBLE_DUN_RE = /、\s*、/g;
+const HAN_SPACE_RE = /(?<=[一-鿿])[ \u3000]+(?=[一-鿿])/g;
+const TAIL_TAG_RE = /\s*[（(]\s*填空题?\s*[）)]\s*$/;
+const UNDER_NORM_RE = /_{2,}|＿{2,}/g;
+const BLANK_SLOT_RE = /____/g;
+// 规整题干空位为标准下划线；extracted 按空位顺序记录括号内候选答案（前端仅展示，回填由后端保存时补）
+function normalizeBlankStem(content) {
+  let c = content || "";
+  const extracted = [];
+  c = c.replace(BRACKET_ANS_RE, (m, g1) => { extracted.push(g1.trim()); return "____"; });
+  c = c.replace(EMPTY_PAREN_RE, () => { extracted.push(""); return "____"; });
+  c = c.replace(DOUBLE_DUN_RE, () => { extracted.push("", ""); return "____、____"; });
+  c = c.replace(HAN_SPACE_RE, () => { extracted.push(""); return "____"; });
+  c = c.replace(TAIL_TAG_RE, "");
+  c = c.replace(UNDER_NORM_RE, "____");
+  return { stem: c, extracted };
+}
+function countBlankSlots(content) { return (normalizeBlankStem(content).stem.match(BLANK_SLOT_RE) || []).length; }
 // 答案文本 → 多空数组：兼容 中文分号/英文分号/换行；顿号属答案内容，不作为分隔
 function splitBlanks(answer) {
   if (!answer) return [];
@@ -2680,7 +2698,7 @@ function blankRowsHtml(blanks, prefix) {
 
 // 题干预览：空位标 ①②③；聚焦当前空时序号消失并高亮；已填答案显示在空位处
 function blankPreviewHtml(content, blanks, active) {
-  const parts = (content || "").split(BLANK_SLOT_RE);
+  const parts = normalizeBlankStem(content).stem.split(BLANK_SLOT_RE);
   const n = parts.length - 1;  // 空位总数，>1 时才标序号
   let html = escapeHtml(parts[0] || "");
   for (let i = 1; i < parts.length; i++) {
@@ -2717,7 +2735,7 @@ function renderBlankPreview(state, previewId) {
 function blankContentHtml(content, answers, filled, active) {
   answers = answers || [];
   if (active === undefined) active = -1;
-  const parts = (content || "").split(BLANK_SLOT_RE);
+  const parts = normalizeBlankStem(content).stem.split(BLANK_SLOT_RE);
   const n = parts.length - 1;  // 空位总数，>1 时才标序号
   let html = escapeHtml(parts[0] || "");
   for (let i = 1; i < parts.length; i++) {
