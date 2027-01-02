@@ -393,6 +393,8 @@
   /* ===== 填空输入框 ===== */
   .blank-box{padding:0 16px;}
   .blank-box input{width:100%;height:48px;border:1.5px solid var(--line);border-radius:12px;padding:0 14px;font-size:15px;background:var(--card);}
+  .blank-fill{color:var(--green);font-weight:600;text-decoration:underline;text-underline-offset:3px;}
+  .blank-slot{color:var(--sub);letter-spacing:1px;}
 
   /* ===== 模拟考试 ===== */
   .exam-summary{display:flex;gap:12px;padding:16px;}
@@ -646,9 +648,7 @@
     </div>
 
     <div class="section" id="blank-box" style="display:none;">
-      <div class="blank-box">
-        <input type="text" id="blank-input" placeholder="填写你的答案，再对照参考答案">
-      </div>
+      <div id="blank-inputs" style="padding:0 16px;"></div>
       <div style="padding:12px 16px 0;">
         <button class="btn ghost" onclick="showBlankAnswer()">对照参考答案</button>
       </div>
@@ -844,7 +844,7 @@
 
     <div class="edit-field">
       <label>题干</label>
-      <textarea id="edit-content" placeholder="请输入题干"></textarea>
+      <textarea id="edit-content" placeholder="请输入题干" oninput="editContentInput()"></textarea>
     </div>
 
     <div class="edit-field" id="edit-options-field">
@@ -1158,7 +1158,7 @@
     </div>
     <div class="edit-field">
       <label>题干</label>
-      <textarea id="add-content" placeholder="请输入题干"></textarea>
+      <textarea id="add-content" placeholder="请输入题干" oninput="addContentInput()"></textarea>
     </div>
     <div class="edit-field" id="add-options-field">
       <label>选项</label>
@@ -2294,8 +2294,9 @@ function renderQuestion() {
 
   const qSrc = q.thumb_path || q.image_path;
   const qImg = qSrc ? `<img class="q-img" src="${qSrc}" alt="题目原图" loading="lazy" onclick="window.open('${q.image_path || qSrc}')">` : "";
+  const qContentHtml = q.type === "blank" ? blankContentHtml(q.content, splitBlanks(q.answer), false) : q.content;
   document.getElementById("q-content").innerHTML =
-    `<span class="q-type">${TYPE_LABEL[q.type] || "未知"}</span><span class="q-no">${state.idx + 1}、</span>${q.content}${qImg}`;
+    `<span class="q-type">${TYPE_LABEL[q.type] || "未知"}</span><span class="q-no">${state.idx + 1}、</span>${qContentHtml}${qImg}`;
 
   // 编辑入口仅本人题库可见；好友题库隐藏
   const editBtn = document.getElementById("edit-entry-btn");
@@ -2328,7 +2329,8 @@ function renderQuestion() {
   const blankBox = document.getElementById("blank-box");
   essayBox.style.display = ["essay", "calc"].includes(q.type) ? "block" : "none";
   blankBox.style.display = q.type === "blank" ? "block" : "none";
-  document.getElementById("blank-input").value = "";
+  if (q.type === "blank") renderBlankInputs(q);
+  else { const bi = document.getElementById("blank-inputs"); if (bi) bi.innerHTML = ""; }
   const essayInput = document.getElementById("essay-input");
   const essayGrade = document.getElementById("essay-grade");
   const essaySubmit = document.getElementById("essay-submit");
@@ -2375,8 +2377,9 @@ function renderReview() {
 
   const qSrc = q.thumb_path || q.image_path;
   const qImg = qSrc ? `<img class="q-img" src="${qSrc}" alt="题目原图" loading="lazy" onclick="window.open('${q.image_path || qSrc}')">` : "";
+  const qContentHtml = q.type === "blank" ? blankContentHtml(q.content, splitBlanks(q.answer), true) : q.content;
   document.getElementById("q-content").innerHTML =
-    `<span class="q-type">${TYPE_LABEL[q.type] || "未知"}</span><span class="q-no">${state.idx + 1}、</span>${q.content}${qImg}`;
+    `<span class="q-type">${TYPE_LABEL[q.type] || "未知"}</span><span class="q-no">${state.idx + 1}、</span>${qContentHtml}${qImg}`;
 
   const editBtn = document.getElementById("edit-entry-btn");
   if (editBtn) editBtn.style.display = state.isOwner ? "" : "none";
@@ -2611,9 +2614,11 @@ async function submitEssay() {
   }
 }
 
-/* 填空：填写后对照参考答案（不判分、不写入作答记录） */
+/* 填空：填写后对照参考答案（不判分、不写入作答记录）；空位回填正确答案，下方保留整段 */
 function showBlankAnswer() {
   const q = state.questions[state.idx];
+  document.getElementById("q-content").innerHTML =
+    `<span class="q-type">${TYPE_LABEL[q.type] || "未知"}</span><span class="q-no">${state.idx + 1}、</span>${blankContentHtml(q.content, splitBlanks(q.answer), true)}`;
   document.getElementById("q-analysis-box").style.display = "block";
   document.getElementById("q-analysis").textContent = q.answer;
   document.getElementById("next-box").style.display = "block";
@@ -2624,35 +2629,68 @@ const editState = { id: null, source: "quiz", type: "single", content: "", answe
 const TYPE_OPTIONS = [["single", "单选"], ["multi", "多选"], ["judge", "判断"], ["blank", "填空"], ["calc", "计算"], ["essay", "问答"]];
 const VALID_EDIT_TYPES = TYPE_OPTIONS.map(([v]) => v);
 
-/* ===== 填空题：多空答案（①②③…一一对应，后端 answer 用中文分号“；”拼接） ===== */
+/* ===== 填空题：题干下划线空位 ____，答案按空顺序用中文分号“；”拼接 ===== */
 const CIRCLED = ["①", "②", "③", "④", "⑤", "⑥", "⑦", "⑧", "⑨", "⑩"];
+// 题干空位：连续下划线（≥2 个）视为一个空位
+const BLANK_SLOT_RE = /_{2,}/g;
+function countBlankSlots(content) { return (content.match(BLANK_SLOT_RE) || []).length; }
 // 答案文本 → 多空数组：兼容 中文分号/英文分号/换行；顿号属答案内容，不作为分隔
 function splitBlanks(answer) {
-  if (!answer) return [""];
-  const parts = answer.split(/[；;]\n?|\n/).map(s => s.trim());
-  return parts.length ? parts : [""];
+  if (!answer) return [];
+  return answer.split(/[；;]\n?|\n/).map(s => s.trim()).filter(s => s !== "");
 }
 // 多空数组 → 答案文本
 function joinBlanks(blanks) {
   return blanks.map(s => (s || "").trim()).join("；");
 }
-// 多空答案行 HTML（prefix 区分 edit / add 两套回调）
+// 答案框数量对齐到题干空位数：不足补空串，多出截断但保留已填
+function alignBlanks(blanks, n) {
+  const arr = (blanks || []).slice(0, Math.max(n, blanks.length));
+  while (arr.length < n) arr.push("");
+  return arr;
+}
+// 多空答案行 HTML（prefix 区分 edit / add 两套回调）；标号①②③仅用于框内对应，不写入题干
 function blankRowsHtml(blanks, prefix) {
   const rows = blanks.map((v, i) => `
     <div class="opt-edit">
       <div class="lab">${CIRCLED[i] || (i + 1)}</div>
-      <input type="text" value="${escapeAttr(v)}" oninput="${prefix}Blank(${i}, this.value)">
+      <input type="text" value="${escapeAttr(v)}" placeholder="第${i + 1}空答案" oninput="${prefix}Blank(${i}, this.value)">
       <button class="del" onclick="${prefix}RemoveBlank(${i})">✕</button>
     </div>`).join("");
   return rows + `<button class="add-opt" onclick="${prefix}AddBlank()">＋ 添加空</button>`;
 }
 
-// 题干末尾的圈号占位按空数重排；单空不追加，避免干扰题干
-function applyBlankMarks(content, n) {
-  const base = (content || "").replace(/[\s]*[①②③④⑤⑥⑦⑧⑨⑩][\s①②③④⑤⑥⑦⑧⑨⑩]*\s*$/, "").trimEnd();
-  if (n <= 1) return base;
-  const marks = Array.from({ length: n }, (_, i) => CIRCLED[i] || (i + 1)).join(" ");
-  return base + " " + marks;
+// 题干按空位渲染：filled=true 在下划线处回填绿色答案，否则保留下划线空位
+function blankContentHtml(content, answers, filled) {
+  answers = answers || [];
+  const parts = (content || "").split(BLANK_SLOT_RE);
+  let html = escapeHtml(parts[0] || "");
+  for (let i = 1; i < parts.length; i++) {
+    if (filled && answers[i - 1]) {
+      html += `<span class="blank-fill">${escapeHtml(answers[i - 1])}</span>`;
+    } else {
+      html += `<span class="blank-slot">____</span>`;
+    }
+    html += escapeHtml(parts[i] || "");
+  }
+  return html;
+}
+
+// 做题端：按空位数量生成多空输入框（主观题不判分，仅对照答案）
+function renderBlankInputs(q) {
+  const slots = countBlankSlots(q.content);
+  const ans = splitBlanks(q.answer);
+  const n = Math.max(slots, ans.length, 1);
+  const box = document.getElementById("blank-inputs");
+  let rows = "";
+  for (let i = 0; i < n; i++) {
+    rows += `
+      <div class="opt-edit">
+        <div class="lab">${CIRCLED[i] || (i + 1)}</div>
+        <input type="text" id="blank-input-${i}" placeholder="第${i + 1}空答案">
+      </div>`;
+  }
+  box.innerHTML = rows;
 }
 
 function openEdit() {
@@ -2665,7 +2703,7 @@ function openEdit() {
   editState.answer = q.answer || "";
   editState.analysis = q.analysis || "";
   editState.options = q.options.map(o => ({ label: o.label, text: o.text }));
-  editState.blanks = q.type === "blank" ? splitBlanks(q.answer) : [];
+  editState.blanks = q.type === "blank" ? alignBlanks(splitBlanks(q.answer), countBlankSlots(q.content)) : [];
   document.getElementById("edit-delete-btn").style.display = "";
   renderEditForm();
   go("view-edit");
@@ -2682,7 +2720,7 @@ function openReviewEdit(id) {
   editState.answer = it.answer || "";
   editState.analysis = it.analysis || "";
   editState.options = (it.options || []).map(o => ({ label: o.label, text: o.text }));
-  editState.blanks = it.type === "blank" ? splitBlanks(it.answer) : [];
+  editState.blanks = it.type === "blank" ? alignBlanks(splitBlanks(it.answer), countBlankSlots(it.content)) : [];
   document.getElementById("edit-delete-btn").style.display = "none";
   renderEditForm();
   go("view-edit");
@@ -2717,7 +2755,7 @@ function renderAnswerEditor() {
   const box = document.getElementById("edit-answer");
   const ans = editState.answer;
   if (editState.type === "blank") {
-    if (!editState.blanks.length) editState.blanks = [""];
+    editState.blanks = alignBlanks(editState.blanks, countBlankSlots(editState.content));
     box.innerHTML = blankRowsHtml(editState.blanks, "edit");
     return;
   }
@@ -2744,33 +2782,35 @@ function renderAnswerEditor() {
 function switchType(t) {
   editState.content = document.getElementById("edit-content").value;
   const prev = editState.type;
-  // 离开填空：剥离题干尾部圈号；空答案保留在 blanks 作为记忆，暂不沿用拼接串
-  if (prev === "blank" && t !== "blank") {
-    editState.content = applyBlankMarks(editState.content, 1);
-    editState.answer = "";
-  }
+  // 离开填空：空答案保留在 blanks 作为记忆，暂不沿用拼接串
+  if (prev === "blank" && t !== "blank") editState.answer = "";
   editState.type = t;
   if (t === "blank") {
-    if (!editState.blanks.length) editState.blanks = [""];
-    // 切回填空：按记忆空数补回题干尾部圈号
-    editState.content = applyBlankMarks(editState.content, editState.blanks.length);
+    editState.blanks = alignBlanks(editState.blanks, countBlankSlots(editState.content));
   }
   renderEditForm();
+}
+
+// 题干输入：实时同步题干，并按下划线空位对齐答案框（只重渲染答案区，不动题干框避免丢焦点）
+function editContentInput() {
+  editState.content = document.getElementById("edit-content").value;
+  if (editState.type === "blank") {
+    editState.blanks = alignBlanks(editState.blanks, countBlankSlots(editState.content));
+    renderAnswerEditor();
+  }
 }
 
 function editBlank(i, val) { editState.blanks[i] = val; }
 function editAddBlank() {
   editState.content = document.getElementById("edit-content").value;
   editState.blanks.push("");
-  editState.content = applyBlankMarks(editState.content, editState.blanks.length);
-  renderEditForm();
+  renderAnswerEditor();
 }
 function editRemoveBlank(i) {
   editState.content = document.getElementById("edit-content").value;
   editState.blanks.splice(i, 1);
   if (!editState.blanks.length) editState.blanks = [""];
-  editState.content = applyBlankMarks(editState.content, editState.blanks.length);
-  renderEditForm();
+  renderAnswerEditor();
 }
 
 function addOption() {
@@ -2815,7 +2855,7 @@ async function saveEdit() {
   editState.content = document.getElementById("edit-content").value;
   editState.analysis = document.getElementById("edit-analysis").value;
   if (editState.type === "blank") {
-    editState.content = applyBlankMarks(editState.content, editState.blanks.length);
+    editState.blanks = alignBlanks(editState.blanks, countBlankSlots(editState.content));
     editState.answer = joinBlanks(editState.blanks);
   } else if (editState.type === "essay") {
     const ta = document.getElementById("edit-essay-answer");
@@ -4469,7 +4509,7 @@ function renderAddAnswer() {
   const box = document.getElementById("add-answer");
   const ans = addState.answer;
   if (addState.type === "blank") {
-    if (!addState.blanks.length) addState.blanks = [""];
+    addState.blanks = alignBlanks(addState.blanks, countBlankSlots(addState.content));
     box.innerHTML = blankRowsHtml(addState.blanks, "add");
     return;
   }
@@ -4497,33 +4537,35 @@ function renderAddAnswer() {
 function switchAddType(t) {
   addState.content = document.getElementById("add-content").value;
   const prev = addState.type;
-  // 离开填空：剥离题干尾部圈号；空答案保留在 blanks 作为记忆
-  if (prev === "blank" && t !== "blank") {
-    addState.content = applyBlankMarks(addState.content, 1);
-    addState.answer = "";
-  }
+  // 离开填空：空答案保留在 blanks 作为记忆，暂不沿用拼接串
+  if (prev === "blank" && t !== "blank") addState.answer = "";
   addState.type = t;
   if (t === "blank") {
-    if (!addState.blanks.length) addState.blanks = [""];
-    // 切回填空：按记忆空数补回题干尾部圈号
-    addState.content = applyBlankMarks(addState.content, addState.blanks.length);
+    addState.blanks = alignBlanks(addState.blanks, countBlankSlots(addState.content));
   }
   renderAddForm();
+}
+
+// 题干输入：实时同步题干，并按下划线空位对齐答案框（只重渲染答案区，不动题干框）
+function addContentInput() {
+  addState.content = document.getElementById("add-content").value;
+  if (addState.type === "blank") {
+    addState.blanks = alignBlanks(addState.blanks, countBlankSlots(addState.content));
+    renderAddAnswer();
+  }
 }
 
 function addBlank(i, val) { addState.blanks[i] = val; }
 function addAddBlank() {
   addState.content = document.getElementById("add-content").value;
   addState.blanks.push("");
-  addState.content = applyBlankMarks(addState.content, addState.blanks.length);
-  renderAddForm();
+  renderAddAnswer();
 }
 function addRemoveBlank(i) {
   addState.content = document.getElementById("add-content").value;
   addState.blanks.splice(i, 1);
   if (!addState.blanks.length) addState.blanks = [""];
-  addState.content = applyBlankMarks(addState.content, addState.blanks.length);
-  renderAddForm();
+  renderAddAnswer();
 }
 
 function addAddOption() {
@@ -4559,7 +4601,7 @@ async function saveAddQuestion(continueFlag) {
   addState.content = document.getElementById("add-content").value;
   addState.analysis = document.getElementById("add-analysis").value;
   if (addState.type === "blank") {
-    addState.content = applyBlankMarks(addState.content, addState.blanks.length);
+    addState.blanks = alignBlanks(addState.blanks, countBlankSlots(addState.content));
     addState.answer = joinBlanks(addState.blanks);
   } else {
     const ta = document.getElementById("add-essay-answer");
