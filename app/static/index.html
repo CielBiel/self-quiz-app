@@ -2620,9 +2620,40 @@ function showBlankAnswer() {
 }
 
 /* ================= 题目编辑 ================= */
-const editState = { id: null, source: "quiz", type: "single", content: "", answer: "", analysis: "", options: [] };
+const editState = { id: null, source: "quiz", type: "single", content: "", answer: "", analysis: "", options: [], blanks: [] };
 const TYPE_OPTIONS = [["single", "单选"], ["multi", "多选"], ["judge", "判断"], ["blank", "填空"], ["calc", "计算"], ["essay", "问答"]];
 const VALID_EDIT_TYPES = TYPE_OPTIONS.map(([v]) => v);
+
+/* ===== 填空题：多空答案（①②③…一一对应，后端 answer 用中文分号“；”拼接） ===== */
+const CIRCLED = ["①", "②", "③", "④", "⑤", "⑥", "⑦", "⑧", "⑨", "⑩"];
+// 答案文本 → 多空数组：兼容 中文分号/英文分号/换行；顿号属答案内容，不作为分隔
+function splitBlanks(answer) {
+  if (!answer) return [""];
+  const parts = answer.split(/[；;]\n?|\n/).map(s => s.trim());
+  return parts.length ? parts : [""];
+}
+// 多空数组 → 答案文本
+function joinBlanks(blanks) {
+  return blanks.map(s => (s || "").trim()).join("；");
+}
+// 多空答案行 HTML（prefix 区分 edit / add 两套回调）
+function blankRowsHtml(blanks, prefix) {
+  const rows = blanks.map((v, i) => `
+    <div class="opt-edit">
+      <div class="lab">${CIRCLED[i] || (i + 1)}</div>
+      <input type="text" value="${escapeAttr(v)}" oninput="${prefix}Blank(${i}, this.value)">
+      <button class="del" onclick="${prefix}RemoveBlank(${i})">✕</button>
+    </div>`).join("");
+  return rows + `<button class="add-opt" onclick="${prefix}AddBlank()">＋ 添加空</button>`;
+}
+
+// 题干末尾的圈号占位按空数重排；单空不追加，避免干扰题干
+function applyBlankMarks(content, n) {
+  const base = (content || "").replace(/[\s]*[①②③④⑤⑥⑦⑧⑨⑩][\s①②③④⑤⑥⑦⑧⑨⑩]*\s*$/, "").trimEnd();
+  if (n <= 1) return base;
+  const marks = Array.from({ length: n }, (_, i) => CIRCLED[i] || (i + 1)).join(" ");
+  return base + " " + marks;
+}
 
 function openEdit() {
   if (!state.isOwner) { alert("仅题库主人可编辑"); return; }
@@ -2634,6 +2665,7 @@ function openEdit() {
   editState.answer = q.answer || "";
   editState.analysis = q.analysis || "";
   editState.options = q.options.map(o => ({ label: o.label, text: o.text }));
+  editState.blanks = q.type === "blank" ? splitBlanks(q.answer) : [];
   document.getElementById("edit-delete-btn").style.display = "";
   renderEditForm();
   go("view-edit");
@@ -2650,6 +2682,7 @@ function openReviewEdit(id) {
   editState.answer = it.answer || "";
   editState.analysis = it.analysis || "";
   editState.options = (it.options || []).map(o => ({ label: o.label, text: o.text }));
+  editState.blanks = it.type === "blank" ? splitBlanks(it.answer) : [];
   document.getElementById("edit-delete-btn").style.display = "none";
   renderEditForm();
   go("view-edit");
@@ -2683,6 +2716,11 @@ function renderEditForm() {
 function renderAnswerEditor() {
   const box = document.getElementById("edit-answer");
   const ans = editState.answer;
+  if (editState.type === "blank") {
+    if (!editState.blanks.length) editState.blanks = [""];
+    box.innerHTML = blankRowsHtml(editState.blanks, "edit");
+    return;
+  }
   if (SUBJECTIVE_TYPES.includes(editState.type)) {
     box.innerHTML = `<textarea id="edit-essay-answer" placeholder="请输入参考答案">${escapeHtml(ans)}</textarea>`;
     return;
@@ -2705,6 +2743,22 @@ function renderAnswerEditor() {
 
 function switchType(t) {
   editState.type = t;
+  if (t === "blank" && !editState.blanks.length) editState.blanks = [""];
+  renderEditForm();
+}
+
+function editBlank(i, val) { editState.blanks[i] = val; }
+function editAddBlank() {
+  editState.content = document.getElementById("edit-content").value;
+  editState.blanks.push("");
+  editState.content = applyBlankMarks(editState.content, editState.blanks.length);
+  renderEditForm();
+}
+function editRemoveBlank(i) {
+  editState.content = document.getElementById("edit-content").value;
+  editState.blanks.splice(i, 1);
+  if (!editState.blanks.length) editState.blanks = [""];
+  editState.content = applyBlankMarks(editState.content, editState.blanks.length);
   renderEditForm();
 }
 
@@ -2749,7 +2803,10 @@ function pickJudge(val) {
 async function saveEdit() {
   editState.content = document.getElementById("edit-content").value;
   editState.analysis = document.getElementById("edit-analysis").value;
-  if (editState.type === "essay") {
+  if (editState.type === "blank") {
+    editState.content = applyBlankMarks(editState.content, editState.blanks.length);
+    editState.answer = joinBlanks(editState.blanks);
+  } else if (editState.type === "essay") {
     const ta = document.getElementById("edit-essay-answer");
     if (ta) editState.answer = ta.value;
   }
@@ -4359,7 +4416,7 @@ async function createDeck() {
 }
 
 /* ================= 手动录题 ================= */
-const addState = { type: "single", content: "", answer: "", analysis: "", options: [] };
+const addState = { type: "single", content: "", answer: "", analysis: "", options: [], blanks: [] };
 
 function goAddQuestion() {
   if (!state.deckId) { alert("请先选择题库"); return; }
@@ -4372,7 +4429,7 @@ function backFromAddQuestion() { goDeck(); }
 
 function resetAddState() {
   addState.type = "single"; addState.content = ""; addState.answer = "";
-  addState.analysis = ""; addState.options = [];
+  addState.analysis = ""; addState.options = []; addState.blanks = [];
 }
 
 function renderAddForm() {
@@ -4400,6 +4457,11 @@ function renderAddForm() {
 function renderAddAnswer() {
   const box = document.getElementById("add-answer");
   const ans = addState.answer;
+  if (addState.type === "blank") {
+    if (!addState.blanks.length) addState.blanks = [""];
+    box.innerHTML = blankRowsHtml(addState.blanks, "add");
+    return;
+  }
   // 主观题（问答/填空/计算）：答案为参考答案文本
   if (SUBJECTIVE_TYPES.includes(addState.type)) {
     box.innerHTML = `<textarea id="add-essay-answer" placeholder="请输入参考答案">${escapeHtml(ans)}</textarea>`;
@@ -4421,7 +4483,26 @@ function renderAddAnswer() {
   }).join("");
 }
 
-function switchAddType(t) { addState.type = t; renderAddForm(); }
+function switchAddType(t) {
+  addState.type = t;
+  if (t === "blank" && !addState.blanks.length) addState.blanks = [""];
+  renderAddForm();
+}
+
+function addBlank(i, val) { addState.blanks[i] = val; }
+function addAddBlank() {
+  addState.content = document.getElementById("add-content").value;
+  addState.blanks.push("");
+  addState.content = applyBlankMarks(addState.content, addState.blanks.length);
+  renderAddForm();
+}
+function addRemoveBlank(i) {
+  addState.content = document.getElementById("add-content").value;
+  addState.blanks.splice(i, 1);
+  if (!addState.blanks.length) addState.blanks = [""];
+  addState.content = applyBlankMarks(addState.content, addState.blanks.length);
+  renderAddForm();
+}
 
 function addAddOption() {
   const labels = "ABCDEFGH";
@@ -4455,8 +4536,13 @@ function pickAddJudge(val) { addState.answer = val; renderAddAnswer(); }
 async function saveAddQuestion(continueFlag) {
   addState.content = document.getElementById("add-content").value;
   addState.analysis = document.getElementById("add-analysis").value;
-  const ta = document.getElementById("add-essay-answer");
-  if (ta) addState.answer = ta.value;
+  if (addState.type === "blank") {
+    addState.content = applyBlankMarks(addState.content, addState.blanks.length);
+    addState.answer = joinBlanks(addState.blanks);
+  } else {
+    const ta = document.getElementById("add-essay-answer");
+    if (ta) addState.answer = ta.value;
+  }
   relabelAdd();
   const body = {
     type: addState.type, content: addState.content, answer: addState.answer,
