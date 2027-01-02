@@ -2742,8 +2742,19 @@ function renderAnswerEditor() {
 }
 
 function switchType(t) {
+  editState.content = document.getElementById("edit-content").value;
+  const prev = editState.type;
+  // 离开填空：剥离题干尾部圈号；空答案保留在 blanks 作为记忆，暂不沿用拼接串
+  if (prev === "blank" && t !== "blank") {
+    editState.content = applyBlankMarks(editState.content, 1);
+    editState.answer = "";
+  }
   editState.type = t;
-  if (t === "blank" && !editState.blanks.length) editState.blanks = [""];
+  if (t === "blank") {
+    if (!editState.blanks.length) editState.blanks = [""];
+    // 切回填空：按记忆空数补回题干尾部圈号
+    editState.content = applyBlankMarks(editState.content, editState.blanks.length);
+  }
   renderEditForm();
 }
 
@@ -4484,8 +4495,19 @@ function renderAddAnswer() {
 }
 
 function switchAddType(t) {
+  addState.content = document.getElementById("add-content").value;
+  const prev = addState.type;
+  // 离开填空：剥离题干尾部圈号；空答案保留在 blanks 作为记忆
+  if (prev === "blank" && t !== "blank") {
+    addState.content = applyBlankMarks(addState.content, 1);
+    addState.answer = "";
+  }
   addState.type = t;
-  if (t === "blank" && !addState.blanks.length) addState.blanks = [""];
+  if (t === "blank") {
+    if (!addState.blanks.length) addState.blanks = [""];
+    // 切回填空：按记忆空数补回题干尾部圈号
+    addState.content = applyBlankMarks(addState.content, addState.blanks.length);
+  }
   renderAddForm();
 }
 
